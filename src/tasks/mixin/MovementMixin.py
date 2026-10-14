@@ -78,13 +78,13 @@ class MovementMixin(BaseTask):
         self, find_function, time_out=30, end_condition=None, y_offset=0.05, x_threshold=0.07
     ):
         last_direction = None
-        start = time.time()
+        start = time.monotonic()
         ended = False
-        last_target = None
         centered = False
         lateral_change_times = deque()
+        recovering_target = False
         try:
-            while time.time() - start < time_out:
+            while time.monotonic() - start < time_out:
                 self.next_frame()
                 if end_condition:
                     ended = end_condition()
@@ -92,12 +92,19 @@ class MovementMixin(BaseTask):
                         logger.info(f"_walk_to_box_loop ended {ended}")
                         break
                 target = self._resolve_target(find_function())
-                if target:
-                    last_target = target
-                if last_target is None:
-                    self.log_info("find_function not found, change to opposite direction")
+                if target is None:
+                    if last_direction:
+                        self.send_key_up(last_direction)
+                        last_direction = None
+                    centered = False
+                    if not recovering_target:
+                        self.log_info("Target lost; stop movement and recenter camera")
+                        self.middle_click(after_sleep=0.2)
+                        recovering_target = True
+                    continue
+                recovering_target = False
                 next_direction, centered = self._calc_walk_direction(
-                    last_target, last_direction, y_offset, x_threshold, centered
+                    target, last_direction, y_offset, x_threshold, centered
                 )
                 if next_direction != last_direction:
                     if self._has_frequent_lateral_direction(
@@ -114,7 +121,6 @@ class MovementMixin(BaseTask):
                             self.sleep(0.001)
                         self.send_key("s", after_sleep=0.3)
                         self.middle_click(after_sleep=1)
-                        time_out += 5
                         last_direction = None
                         lateral_change_times.clear()
                         continue
