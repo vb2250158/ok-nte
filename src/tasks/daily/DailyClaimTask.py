@@ -73,18 +73,34 @@ class DailyClaimTask(BaseStaminaTask):
         self.log_info("正在领取活跃度奖励")
         if not self.open_activity_panel():
             return False
-        if self.find_one(Labels.f1_activity_mission):
-            self.operate_click(0.2348, 0.7653)
-            self.sleep(2)
+        mission_buttons = self.box_of_screen(0.14, 0.72, 0.92, 0.82, name="activity claims")
+
+        def claim_ready_mission():
+            target = self.find_one(Labels.f1_activity_mission, box=mission_buttons)
+            if not target:
+                return True
+            self.operate_click(target)
+            self.sleep(0.5)
+            return False
+
+        if not self.wait_until(claim_ready_mission, time_out=20):
+            self.log_error("活跃度任务积分领取未完成")
+            return False
 
         target = self.get_activity_reward_box()
         if not target:
             self.log_error("无法找到活跃度奖励领取框")
             return False
-        self.wait_until(
-            lambda: not self.get_activity_reward_box(),
-            pre_action=lambda: self.operate_click(target, interval=1),
-        )
+        def claim_ready_reward():
+            current = self.get_activity_reward_box()
+            if not current:
+                return True
+            self.operate_click(current, interval=1)
+            return False
+
+        if not self.wait_until(claim_ready_reward, time_out=20):
+            self.log_error("活跃度奖励领取未完成")
+            return False
         self.sleep(1)
         return True
 

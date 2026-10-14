@@ -212,6 +212,7 @@ config = {
         ["ok", "DiagnosisTask"],
         # 日常相关
         ["src.tasks.daily.DailyClaimTask", "DailyClaimTask"],
+        ["src.tasks.daily.DailyActivityTask", "DailyActivityTask"],
         ["src.tasks.daily.GiftTask", "GiftTask"],
         ["src.tasks.daily.CoffeeTask", "CoffeeTask"],
         ["src.tasks.daily.FountainTask", "FountainTask"],

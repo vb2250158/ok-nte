@@ -164,7 +164,7 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
             f"异象追猎执行结果: 成功次数: {success_count},"
             f"失败次数: {failed_count}，共计消耗体力: {success_count * self.TASK_COST}"
         )
-        return True
+        return success_count == stamina_units
 
     def start_hunter_attempt(self, target: str, target_idx: int, reopen_page=False):
         if reopen_page:
@@ -285,6 +285,8 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         return self.rotate_and_find(self.find_boss_treasure, self.is_boss)
 
     def walk_to_boss_treasure(self):
+        if self.find_interac():
+            return True
         if self.rotate_and_find_treasure():
             self.log_warning("前往BOSS宝箱中")
             if self.walk_to_box(
