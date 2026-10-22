@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from ok import TaskDisabledException
 
 from src.tasks.AnomalyHunter import AnomalyHunter
+from src.tasks.daily.DailyRoutineTask import DailyRoutineTask
 
 
 class TestHunterNavigationStop(unittest.TestCase):
@@ -50,6 +51,15 @@ class TestHunterNavigationStop(unittest.TestCase):
         stop = json.loads(task._hunter_guard_path().read_text(encoding="utf-8"))
         self.assertEqual((stop["state"], stop["plannedClaims"], stop["failedOrdinal"]),
                          ("navigation_failed", 4, 1))
+        routine = object.__new__(DailyRoutineTask)
+        marker = TaskDisabledException("hunter_treasure_navigation_failed_no_retry")
+        routine.do_run = Mock(side_effect=marker)
+        routine.disable = Mock()
+        with patch.object(DailyRoutineTask.__bases__[0], "run", return_value=None):
+            with self.assertRaises(TaskDisabledException) as caught:
+                routine.run()
+        self.assertIs(caught.exception, marker)
+        routine.disable.assert_called_once()
 
     def test_failed_fourth_does_not_retry_or_count_as_four_claims(self):
         task = self.hunter(failed_ordinal=4)

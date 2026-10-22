@@ -51,6 +51,11 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
 
     TASK_COST = 60
     MAX_CONSECUTIVE_FAILURES = 3
+    STOP_REASONS = frozenset({
+        "hunter_treasure_navigation_failed_no_retry",
+        "hunter_previous_attempt_requires_reconciliation",
+        "hunter_stop_guard_unavailable",
+    })
     HUNTER_TRAVEL_X = 0.867
     HUNTER_TRAVEL_Y_START = 0.262
     HUNTER_NEXT_PAGE_TRAVEL_Y_START = 0.468
@@ -89,7 +94,9 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         super().run()
         try:
             self.do_run()
-        except TaskDisabledException:
+        except TaskDisabledException as error:
+            if len(error.args) == 1 and isinstance(error.args[0], str) and error.args[0] in self.STOP_REASONS:
+                self.disable()
             raise
         except Exception as e:
             self.log_error("AnomalyHunter Error", e)

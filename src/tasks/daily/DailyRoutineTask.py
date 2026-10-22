@@ -359,7 +359,12 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         super().run()
         try:
             self.do_run()
-        except TaskDisabledException:
+        except TaskDisabledException as error:
+            if (len(error.args) == 1 and isinstance(error.args[0], str)
+                    and error.args[0] in AnomalyHunter.STOP_REASONS):
+                # The SDK's disabled-exception path does not disable a task.
+                # Latch this native routine before its executor can requeue it.
+                self.disable()
             raise
         except Exception as error:
             self.screenshot("daily_routine_unexpected_exception")
