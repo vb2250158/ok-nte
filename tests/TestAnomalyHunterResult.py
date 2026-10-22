@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from src.tasks.AnomalyHunter import AnomalyHunter
@@ -7,6 +9,9 @@ from src.tasks.AnomalyHunter import AnomalyHunter
 class TestAnomalyHunterResult(unittest.TestCase):
     def hunter(self, outcomes, stamina=240):
         task = object.__new__(AnomalyHunter)
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        task._hunter_guard_path = lambda: Path(temporary.name) / "hunter-navigation-stop.json"
         task.config = {
             AnomalyHunter.CONF_STAMINA_TARGET: 200,
             AnomalyHunter.CONF_CLAIM_REWARD_COUNT: 0,

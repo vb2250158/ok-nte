@@ -3,13 +3,17 @@ from ok import CannotFindException, TaskDisabledException, find_color_rectangles
 from src import text_white_color
 from src.Labels import Labels
 from src.tasks.BaseStaminaTask import BaseStaminaTask
+from src.tasks.daily.RewardStatusInspection import (
+    RewardStatusInspectionMixin, SETTING, observe_reward_status,
+)
 from src.utils import image_utils as iu
 
 
-class DailyClaimTask(BaseStaminaTask):
+class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
     CONF_CLAIM_MAIL = "邮件"
     CONF_CLAIM_ACTIVITY = "活跃度奖励"
     CONF_CLAIM_BATTLE_PASS = "环期任务奖励"
+    CONF_INSPECT_ONLY = "仅查看奖励状态"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -21,8 +25,14 @@ class DailyClaimTask(BaseStaminaTask):
                 self.CONF_CLAIM_MAIL: True,
                 self.CONF_CLAIM_ACTIVITY: True,
                 self.CONF_CLAIM_BATTLE_PASS: True,
+                SETTING: True,
+                self.CONF_INSPECT_ONLY: False,
             }
         )
+        self.config_description.update({
+            SETTING: "在领取前后读取账号和奖励页面, 保存原始识别输入。",
+            self.CONF_INSPECT_ONLY: "只查看所选奖励状态, 不调用领取操作。",
+        })
 
     def run(self):
         super().run()
@@ -41,6 +51,12 @@ class DailyClaimTask(BaseStaminaTask):
             self.CONF_CLAIM_ACTIVITY: self.claim_activity_rewards,
             self.CONF_CLAIM_BATTLE_PASS: self.claim_battle_pass_rewards,
         }
+        if self.config.get(self.CONF_INSPECT_ONLY, False):
+            tasks = {
+                self.CONF_CLAIM_MAIL: self.inspect_mail_status,
+                self.CONF_CLAIM_ACTIVITY: self.inspect_activity_status,
+                self.CONF_CLAIM_BATTLE_PASS: self.inspect_cycle_status,
+            }
         for key, task in tasks.items():
             self.ensure_main()
             if self.config.get(key, True):
@@ -62,6 +78,7 @@ class DailyClaimTask(BaseStaminaTask):
             raise CannotFindException("can't find mail panel")
         return result
 
+    @observe_reward_status("claim-mail")
     def claim_mail(self):
         self.log_info("正在领取邮件奖励")
         self.open_mail_panel()
@@ -69,6 +86,7 @@ class DailyClaimTask(BaseStaminaTask):
         self.sleep(1)
         return True
 
+    @observe_reward_status("claim-daily-reward")
     def claim_activity_rewards(self):
         self.log_info("正在领取活跃度奖励")
         if not self.open_activity_panel():
@@ -117,6 +135,7 @@ class DailyClaimTask(BaseStaminaTask):
             return target
         return None
 
+    @observe_reward_status("claim-period-reward")
     def claim_battle_pass_rewards(self):
         def action():
             self.openF2panel()
