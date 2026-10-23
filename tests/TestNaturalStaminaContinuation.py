@@ -1,7 +1,7 @@
 from types import MethodType
 import unittest
 from unittest.mock import Mock
-from tests.TestAnomalyHunterResult import TestAnomalyHunterResult as NativeFixture
+from tests import TestAnomalyHunterResult as native_fixture
 from src.tasks.AnomalyHunter import AnomalyHunter
 from src.tasks.BaseStaminaTask import DailyActivity
 from src.tasks.daily.NaturalStaminaContinuation import NaturalStaminaContinuation
@@ -13,7 +13,7 @@ import ast
 
 class NativeBudgetLimitTests(unittest.TestCase):
     def hunter(self, *, available=240, used=0, activity=0, limit=True):
-        task=NativeFixture.hunter(self,[True]*4,stamina=available)
+        task=native_fixture.TestAnomalyHunterResult.hunter(self,[True]*4,stamina=available)
         task.config[task.CONF_DAILY_BUDGET_LIMIT]=limit
         task.read_daily_activity=Mock(return_value=DailyActivity(used,activity))
         task.resolve_stamina_target=MethodType(AnomalyHunter.resolve_stamina_target,task)
