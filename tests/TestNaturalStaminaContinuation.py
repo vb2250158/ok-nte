@@ -152,5 +152,14 @@ class NativeBudgetLimitTests(unittest.TestCase):
         with self.assertRaises(TaskDisabledException):task.do_run()
         task.do_combat_and_claim.assert_not_called()
 
+    def test_zero_cost_finalization_never_battles_and_rejects_changed_goal(self):
+        for used,activity in ((180,40),(120,100)):
+            task=self.continuation(mode='finalize',used=used,activity=activity)
+            self.assertTrue(task.do_run());task.do_combat_and_claim.assert_not_called()
+            task.open_hunter_page.assert_not_called()
+        task=self.continuation(mode='finalize',used=120,activity=40)
+        with self.assertRaises(TaskDisabledException):task.do_run()
+        task.do_combat_and_claim.assert_not_called();task.open_hunter_page.assert_not_called()
+
 
 if __name__=='__main__':unittest.main()

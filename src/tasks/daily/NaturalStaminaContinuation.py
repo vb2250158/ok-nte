@@ -36,7 +36,7 @@ class NaturalStaminaContinuation(AnomalyHunter):
 
     def _contract(self):
         mode, reservation = self.config.get(self.CONF_MODE), self.config.get(self.CONF_RESERVATION)
-        if (mode not in {'observe', 'consume'} or not isinstance(reservation, str)
+        if (mode not in {'observe', 'consume', 'finalize'} or not isinstance(reservation, str)
                 or not re.fullmatch(r'nte-resource-[0-9a-f]{64}', reservation)
                 or type(self.config.get(self.CONF_STAMINA_TARGET)) is not int
                 or self.config[self.CONF_STAMINA_TARGET] != 200
@@ -101,6 +101,8 @@ class NaturalStaminaContinuation(AnomalyHunter):
         self.ensure_main()
         activity = self._read_allowed_activity()
         complete = activity.used_stamina == 180 or activity.daily_activity == 100
+        if mode == 'finalize' and not complete:
+            raise ValueError('natural_stamina_zero_cost_goal_changed')
         stamina = None
         if not complete:
             self.open_hunter_page()
