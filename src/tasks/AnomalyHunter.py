@@ -17,6 +17,7 @@ from src.tasks.BaseStaminaTask import BaseStaminaTask
 class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
     # --- 配置项键名 ---
     CONF_HUNTER_TARGET = "追猎目标"
+    CONF_DAILY_BUDGET_LIMIT = "目标消耗为每日硬上限"
 
     # --- 追猎目标选项 ---
     TARGET_SOUND_KING = "音霸魔王"
@@ -55,6 +56,7 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         "hunter_treasure_navigation_failed_no_retry",
         "hunter_previous_attempt_requires_reconciliation",
         "hunter_stop_guard_unavailable",
+        "hunter_budget_claim_unconfirmed_no_retry",
     })
     HUNTER_TRAVEL_X = 0.867
     HUNTER_TRAVEL_Y_START = 0.262
@@ -73,6 +75,7 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         """初始化异象追猎配置。"""
         if daily:
             cls.setup_daily_stamina_config(instance)
+            instance.default_config[cls.CONF_DAILY_BUDGET_LIMIT] = False
         instance.default_config.update(
             {
                 cls.CONF_HUNTER_TARGET: cls.TARGET_SOUND_KING,
@@ -127,7 +130,13 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
 
         stamina_units = stamina // self.TASK_COST
         if stamina_target is not None:
-            target_units = (stamina_target + self.TASK_COST - 1) // self.TASK_COST
+            # The ordinary target is an upstream threshold and historically
+            # rounds up. Explicit budget mode must never exceed that amount.
+            hard_limit = self.config.get(self.CONF_DAILY_BUDGET_LIMIT, False)
+            if type(hard_limit) is not bool:
+                raise ValueError("daily stamina budget mode must be boolean")
+            target_units = (stamina_target // self.TASK_COST if hard_limit
+                            else (stamina_target + self.TASK_COST - 1) // self.TASK_COST)
             stamina_units = min(stamina_units, target_units)
             self.info_set("体力消耗目标", stamina_target)
         reward_count = self.config.get(self.CONF_CLAIM_REWARD_COUNT, 0)
@@ -159,6 +168,10 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
                 success_count += 1
                 consecutive_failures = 0
             else:
+                if self.config.get(self.CONF_DAILY_BUDGET_LIMIT, False):
+                    # A return other than True cannot prove no claim cost.
+                    # Keep the existing durable hunter latch and stop once.
+                    raise TaskDisabledException("hunter_budget_claim_unconfirmed_no_retry")
                 failed_count += 1
                 consecutive_failures += 1
                 self.log_warning(
@@ -431,6 +444,14 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
             self.log_info("发现奖励领取页面，领取奖励")
             if self.wait_until(
                 self.is_in_team,
-                pre_action=lambda: self.operate_click(0.609, 0.659, after_sleep=2),
+                pre_action=self._click_hunter_reward,
             ):
                 return True
+
+    def _click_hunter_reward(self):
+        self._before_hunter_reward()
+        self.operate_click(0.609, 0.659, after_sleep=2)
+
+    def _before_hunter_reward(self):
+        """Optional bounded-continuation guard; ordinary hunter behavior is unchanged."""
+        pass

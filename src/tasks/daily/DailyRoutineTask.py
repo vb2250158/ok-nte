@@ -12,6 +12,7 @@ from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.daily.CinemaDateTask import CinemaDateTask
 from src.tasks.daily.CoffeeTask import CoffeeTask
 from src.tasks.daily.DailyActivityTask import DailyActivityTask
+from src.tasks.daily.NaturalStaminaContinuation import NaturalStaminaContinuation
 from src.tasks.daily.DailyClaimTask import DailyClaimTask
 from src.tasks.daily.FountainTask import FountainTask
 from src.tasks.daily.FurnitureTask import FurnitureTask
@@ -31,6 +32,7 @@ class DailyRoutineEntry:
 
 
 DAILY_ROUTINE_ENTRIES = (
+    DailyRoutineEntry("natural_stamina_continuation", NaturalStaminaContinuation),
     DailyRoutineEntry("daily_anomaly", AnomalyTask, True, "daily_anomaly", daily_config=True),
     DailyRoutineEntry(
         "daily_anomaly_hunter", AnomalyHunter, False, "daily_anomaly", daily_config=True
@@ -315,6 +317,12 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         return self.set_items(self.default_items())
 
     def task_for_id(self, task_id):
+        if task_id == 'natural_stamina_continuation':
+            values = self.routine_task_configs.get(task_id, {})
+            if not isinstance(values, dict) or not values.get(NaturalStaminaContinuation.CONF_RESERVATION):
+                # This internal task is available only while the scoped
+                # Manager configuration lease supplies an explicit budget.
+                return None
         entry = self.entries_by_id().get(task_id)
         return self.get_task_by_class(entry.task_class) if entry is not None else None
 

@@ -194,6 +194,7 @@ config = {
     "onetime_tasks": [  # 用户点击触发的任务
         ["src.tasks.LauncherTask", "LauncherTask"],
         ["src.tasks.daily.DailyRoutineTask", "DailyRoutineTask"],
+        ["src.tasks.daily.NaturalStaminaContinuation", "NaturalStaminaContinuation"],
         ["src.tasks.FishingTask", "FishingTask"],
         ["src.tasks.AnomalyTask", "AnomalyTask"],
         ["src.tasks.AnomalyHunter", "AnomalyHunter"],
