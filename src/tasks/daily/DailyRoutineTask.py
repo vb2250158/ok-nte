@@ -324,7 +324,14 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
                 # Manager configuration lease supplies an explicit budget.
                 return None
         entry = self.entries_by_id().get(task_id)
-        return self.get_task_by_class(entry.task_class) if entry is not None else None
+        if entry is None:
+            return None
+        # Entries name concrete native tasks. The SDK's isinstance lookup can
+        # select a registered subclass with a different execution contract.
+        matches = [task for task in self.get_tasks() if type(task) is entry.task_class]
+        if len(matches) > 1:
+            raise ValueError(f"daily_task_registry_ambiguous: {task_id}")
+        return matches[0] if matches else None
 
     def daily_task_schema(self, task_id, task):
         entry = self.entries_by_id()[task_id]

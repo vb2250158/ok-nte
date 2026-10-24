@@ -131,10 +131,11 @@ class NativeBudgetLimitTests(unittest.TestCase):
             [v.value for v in node.elts]==['src.tasks.daily.NaturalStaminaContinuation','NaturalStaminaContinuation']
             for node in ast.walk(tree)))
         routine=object.__new__(DailyRoutineTask);routine.routine_task_configs={}
-        routine.get_task_by_class=Mock(return_value='registered')
+        registered=object.__new__(NaturalStaminaContinuation)
+        routine.get_tasks=Mock(return_value=[registered])
         self.assertIsNone(routine.task_for_id('natural_stamina_continuation'))
         routine.routine_task_configs={'natural_stamina_continuation':{'自然体力预算凭据':'nte-resource-'+'a'*64}}
-        self.assertEqual(routine.task_for_id('natural_stamina_continuation'),'registered')
+        self.assertIs(routine.task_for_id('natural_stamina_continuation'),registered)
 
     def test_game_error_is_a_hard_stop_before_followup_claims(self):
         task=self.continuation(mode='consume');task.read_daily_activity.side_effect=RuntimeError('frame unavailable')
