@@ -2,12 +2,14 @@
 
 import ast
 import io
+import logging
 import os
 import tempfile
 import unittest
 import wave
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from hashlib import sha256
+from logging.handlers import BufferingHandler
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -92,6 +94,30 @@ class SoundSampleCacheTests(unittest.TestCase):
                 actual = self.load()
             decode.assert_called_once()
             self.assertTrue(np.array_equal(actual, expected))
+
+    def test_corrupt_cache_warns_once_through_ok_and_warm_hit_is_quiet(self):
+        expected = self.load()
+        path = next(self.cache.glob("*.npz"))
+        path.write_bytes(b"truncated")
+        handler = BufferingHandler(capacity=100)
+        self.addCleanup(handler.close)
+        ok_logger = logging.getLogger("ok")
+        with (
+            patch.object(ok_logger, "handlers", [handler]),
+            patch.object(ok_logger, "level", logging.WARNING),
+            patch.object(ok_logger, "disabled", False),
+        ):
+            actual = self.load()
+            self.assertTrue(np.array_equal(actual, expected))
+            self.assertEqual(len(handler.buffer), 1)
+            self.assertEqual(handler.buffer[0].name, "ok")
+            self.assertEqual(handler.buffer[0].levelno, logging.WARNING)
+            handler.buffer.clear()
+            with patch.object(sample_cache.librosa, "load") as decode:
+                cached = self.load()
+            decode.assert_not_called()
+            self.assertTrue(np.array_equal(cached, expected))
+            self.assertEqual(handler.buffer, [])
 
     def test_missing_source_never_uses_old_cache(self):
         self.load()

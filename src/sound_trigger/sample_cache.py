@@ -3,7 +3,6 @@
 import hashlib
 import io
 import json
-import logging
 import os
 import tempfile
 from importlib.metadata import version
@@ -14,9 +13,10 @@ from zlib import error as ZlibError
 
 import librosa
 import numpy as np
+from ok import Logger
 from scipy.signal import filtfilt
 
-logger = logging.getLogger(__name__)
+logger = Logger.get_logger(__name__)
 
 
 def _identity(source, sample_rate, numerator, denominator):
