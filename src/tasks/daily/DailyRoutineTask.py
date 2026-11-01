@@ -11,6 +11,8 @@ from src.tasks.AnomalyTask import AnomalyTask
 from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.daily.CinemaDateTask import CinemaDateTask
 from src.tasks.daily.CoffeeTask import CoffeeTask
+from src.tasks.daily.DailyActivityTask import DailyActivityTask
+from src.tasks.daily.NaturalStaminaContinuation import NaturalStaminaContinuation
 from src.tasks.daily.DailyClaimTask import DailyClaimTask
 from src.tasks.daily.FountainTask import FountainTask
 from src.tasks.daily.FurnitureTask import FurnitureTask
@@ -30,6 +32,7 @@ class DailyRoutineEntry:
 
 
 DAILY_ROUTINE_ENTRIES = (
+    DailyRoutineEntry("natural_stamina_continuation", NaturalStaminaContinuation),
     DailyRoutineEntry("daily_anomaly", AnomalyTask, True, "daily_anomaly", daily_config=True),
     DailyRoutineEntry(
         "daily_anomaly_hunter", AnomalyHunter, False, "daily_anomaly", daily_config=True
@@ -40,6 +43,7 @@ DAILY_ROUTINE_ENTRIES = (
     DailyRoutineEntry("fountain", FountainTask),
     DailyRoutineEntry("furniture", FurnitureTask),
     DailyRoutineEntry("gift", GiftTask),
+    DailyRoutineEntry("daily_activity", DailyActivityTask),
 )
 
 
@@ -148,6 +152,10 @@ class _DailyTaskConfig(Config):
 
     def save_file(self):
         self.routine_task.routine_task_configs[self.task_id] = deepcopy(dict(self))
+
+
+class DailyTaskRegistryAmbiguousError(ValueError):
+    pass
 
 
 class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
@@ -313,8 +321,21 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         return self.set_items(self.default_items())
 
     def task_for_id(self, task_id):
+        if task_id == 'natural_stamina_continuation':
+            values = self.routine_task_configs.get(task_id, {})
+            if not isinstance(values, dict) or not values.get(NaturalStaminaContinuation.CONF_RESERVATION):
+                # This internal task is available only while the scoped
+                # Manager configuration lease supplies an explicit budget.
+                return None
         entry = self.entries_by_id().get(task_id)
-        return self.get_task_by_class(entry.task_class) if entry is not None else None
+        if entry is None:
+            return None
+        # Entries name concrete native tasks. The SDK's isinstance lookup can
+        # select a registered subclass with a different execution contract.
+        matches = [task for task in self.get_tasks() if type(task) is entry.task_class]
+        if len(matches) > 1:
+            raise DailyTaskRegistryAmbiguousError(f"daily_task_registry_ambiguous: {task_id}")
+        return matches[0] if matches else None
 
     def daily_task_schema(self, task_id, task):
         entry = self.entries_by_id()[task_id]
@@ -357,7 +378,12 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         super().run()
         try:
             self.do_run()
-        except TaskDisabledException:
+        except TaskDisabledException as error:
+            if (len(error.args) == 1 and isinstance(error.args[0], str)
+                    and error.args[0] in AnomalyHunter.STOP_REASONS):
+                # The SDK's disabled-exception path does not disable a task.
+                # Latch this native routine before its executor can requeue it.
+                self.disable()
             raise
         except Exception as error:
             self.screenshot("daily_routine_unexpected_exception")
@@ -374,7 +400,12 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         if not selected:
             self.log_info("日常任务没有已选任务，跳过执行")
             return True
-        tasks = [self.task_for_id(item["id"]) for item in selected]
+        tasks = []
+        for item in selected:
+            try:
+                tasks.append(self.task_for_id(item["id"]))
+            except DailyTaskRegistryAmbiguousError:
+                continue
         if routine_has_active_tasks([task for task in tasks if task is not None]):
             self.log_warning("日常任务中的任务已在运行或排队，跳过重复入队")
             return False
@@ -474,7 +505,10 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             self.log_info(report)
 
     def _task_display_name(self, task_id):
-        task = self.task_for_id(task_id)
+        try:
+            task = self.task_for_id(task_id)
+        except DailyTaskRegistryAmbiguousError:
+            return task_id
         if task is None:
             return task_id
         return self.tr(task.name) if getattr(self, "_app", None) is not None else task.name

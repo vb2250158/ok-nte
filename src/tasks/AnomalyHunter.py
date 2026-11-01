@@ -1,3 +1,9 @@
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import uuid
+
 import cv2
 import numpy as np
 from ok import TaskDisabledException
@@ -11,6 +17,7 @@ from src.tasks.BaseStaminaTask import BaseStaminaTask
 class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
     # --- 配置项键名 ---
     CONF_HUNTER_TARGET = "追猎目标"
+    CONF_DAILY_BUDGET_LIMIT = "目标消耗为每日硬上限"
 
     # --- 追猎目标选项 ---
     TARGET_SOUND_KING = "音霸魔王"
@@ -45,6 +52,12 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
 
     TASK_COST = 60
     MAX_CONSECUTIVE_FAILURES = 3
+    STOP_REASONS = frozenset({
+        "hunter_treasure_navigation_failed_no_retry",
+        "hunter_previous_attempt_requires_reconciliation",
+        "hunter_stop_guard_unavailable",
+        "hunter_budget_claim_unconfirmed_no_retry",
+    })
     HUNTER_TRAVEL_X = 0.867
     HUNTER_TRAVEL_Y_START = 0.262
     HUNTER_NEXT_PAGE_TRAVEL_Y_START = 0.468
@@ -62,6 +75,7 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         """初始化异象追猎配置。"""
         if daily:
             cls.setup_daily_stamina_config(instance)
+            instance.default_config[cls.CONF_DAILY_BUDGET_LIMIT] = False
         instance.default_config.update(
             {
                 cls.CONF_HUNTER_TARGET: cls.TARGET_SOUND_KING,
@@ -83,7 +97,9 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         super().run()
         try:
             self.do_run()
-        except TaskDisabledException:
+        except TaskDisabledException as error:
+            if len(error.args) == 1 and isinstance(error.args[0], str) and error.args[0] in self.STOP_REASONS:
+                self.disable()
             raise
         except Exception as e:
             self.log_error("AnomalyHunter Error", e)
@@ -91,6 +107,7 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
             self.exit_anomaly()
 
     def do_run(self) -> bool | None:
+        self._assert_hunter_guard_clear()
         target = self.normalize_target(
             self.config.get(self.CONF_HUNTER_TARGET, self.TARGET_SOUND_KING)
         )
@@ -115,7 +132,13 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
 
         stamina_units = stamina // self.TASK_COST
         if stamina_target is not None:
-            target_units = (stamina_target + self.TASK_COST - 1) // self.TASK_COST
+            # The ordinary target is an upstream threshold and historically
+            # rounds up. Explicit budget mode must never exceed that amount.
+            hard_limit = self.config.get(self.CONF_DAILY_BUDGET_LIMIT, False)
+            if type(hard_limit) is not bool:
+                raise ValueError("daily stamina budget mode must be boolean")
+            target_units = (stamina_target // self.TASK_COST if hard_limit
+                            else (stamina_target + self.TASK_COST - 1) // self.TASK_COST)
             stamina_units = min(stamina_units, target_units)
             self.info_set("体力消耗目标", stamina_target)
         reward_count = self.config.get(self.CONF_CLAIM_REWARD_COUNT, 0)
@@ -127,11 +150,13 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
             return False
 
         self.info_set("计划次数", stamina_units)
+        self._begin_hunter_guard(target, stamina_target, stamina_units)
         success_count = 0
         failed_count = 0
         consecutive_failures = 0
         attempt_count = 0
         while success_count < stamina_units:
+            self._hunter_ordinal = success_count + 1
             attempt_count += 1
             self.info_set("当前目标", target)
             self.info_set("当前次数", f"{success_count + 1} / {stamina_units}")
@@ -145,6 +170,10 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
                 success_count += 1
                 consecutive_failures = 0
             else:
+                if self.config.get(self.CONF_DAILY_BUDGET_LIMIT, False):
+                    # A return other than True cannot prove no claim cost.
+                    # Keep the existing durable hunter latch and stop once.
+                    raise TaskDisabledException("hunter_budget_claim_unconfirmed_no_retry")
                 failed_count += 1
                 consecutive_failures += 1
                 self.log_warning(
@@ -166,7 +195,84 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
             f"异象追猎执行结果: 成功次数: {success_count},"
             f"失败次数: {failed_count}，共计消耗体力: {success_count * self.TASK_COST}"
         )
-        return True
+        completed = success_count == stamina_units
+        if completed:
+            self._complete_hunter_guard()
+        return completed
+
+    def _hunter_guard_path(self):
+        return Path(self.executor.config_folder) / "hunter-navigation-stop.json"
+
+    def _assert_hunter_guard_clear(self):
+        # An unfinished native attempt cannot be replayed from daily points.
+        # Keep this latch across process restarts until explicitly reconciled.
+        path = self._hunter_guard_path()
+        if path.exists() or path.is_symlink():
+            raise TaskDisabledException("hunter_previous_attempt_requires_reconciliation")
+
+    def _begin_hunter_guard(self, target, stamina_target, planned_claims):
+        self._hunter_guard = {
+            "schemaVersion": 1,
+            "attemptToken": uuid.uuid4().hex,
+            "state": "running",
+            "target": target,
+            "staminaTarget": stamina_target,
+            "plannedClaims": planned_claims,
+            "startedAt": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            # Exclusive creation and fsync precede the first challenge. A
+            # partial file also blocks replay, including a lost stop write.
+            with self._hunter_guard_path().open("x", encoding="utf-8") as stream:
+                json.dump(self._hunter_guard, stream, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except Exception as error:
+            raise TaskDisabledException("hunter_stop_guard_unavailable") from error
+
+    def _complete_hunter_guard(self):
+        try:
+            path = self._hunter_guard_path()
+            if path.is_symlink() or json.loads(path.read_text(encoding="utf-8")) != self._hunter_guard:
+                raise ValueError("native hunter guard changed")
+            path.unlink()
+        except Exception as error:
+            raise TaskDisabledException("hunter_stop_guard_unavailable") from error
+
+    def _stop_failed_treasure_navigation(self):
+        # The already durable running latch is sufficient to forbid replay.
+        # A diagnostic write failure must never turn this into a retry.
+        temporary = None
+        try:
+            path = self._hunter_guard_path()
+            if path.is_symlink() or json.loads(path.read_text(encoding="utf-8")) != self._hunter_guard:
+                raise ValueError("native hunter guard changed")
+            stopped = {
+                **self._hunter_guard,
+                "state": "navigation_failed",
+                "failedOrdinal": self._hunter_ordinal,
+                "reason": "hunter_treasure_navigation_failed_no_retry",
+                "stoppedAt": datetime.now(timezone.utc).isoformat(),
+            }
+            temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+            with temporary.open("x", encoding="utf-8") as stream:
+                json.dump(stopped, stream, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        except Exception:
+            # Even an empty/partial original latch remains a replay barrier.
+            pass
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        try:
+            self.log_error("首次宝箱寻路失败, 停止任务并保留原生停止记录")
+        finally:
+            raise TaskDisabledException("hunter_treasure_navigation_failed_no_retry")
 
     def start_hunter_attempt(self, target: str, target_idx: int, reopen_page=False):
         if reopen_page:
@@ -338,6 +444,8 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         return self.rotate_and_find(self.find_boss_treasure, self.is_boss)
 
     def walk_to_boss_treasure(self):
+        if self.find_interac():
+            return True
         if self.rotate_and_find_treasure():
             self.log_warning("前往BOSS宝箱中")
             if self.walk_to_box(
@@ -376,7 +484,7 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         self.log_info("调用领取BOSS宝箱模块")
 
         if not self.walk_to_boss_treasure():
-            return
+            self._stop_failed_treasure_navigation()
 
         self.log_info("正在领取交互中")
 
@@ -389,6 +497,14 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
             self.log_info("发现奖励领取页面，领取奖励")
             if self.wait_until(
                 self.is_in_team,
-                pre_action=lambda: self.operate_click(0.609, 0.659, after_sleep=2),
+                pre_action=self._click_hunter_reward,
             ):
                 return True
+
+    def _click_hunter_reward(self):
+        self._before_hunter_reward()
+        self.operate_click(0.609, 0.659, after_sleep=2)
+
+    def _before_hunter_reward(self):
+        """Optional bounded-continuation guard; ordinary hunter behavior is unchanged."""
+        pass

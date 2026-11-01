@@ -11,13 +11,13 @@ import time
 import warnings
 from typing import Optional, cast
 
-import librosa
 import numpy as np
-from ok import Logger
+from ok import Logger, get_path_relative_to_exe
 from scipy.signal import butter, correlate, filtfilt
 
 from src.sound_trigger.capture import MODE_PROCESS, AudioCaptureSource, create_capture_source
 from src.sound_trigger.capture.base import CAPTURE_SAMPLE_RATE
+from src.sound_trigger.sample_cache import load_filtered_sample
 from src.utils.log_gate import LogGate
 
 warnings.filterwarnings("ignore", message="data discontinuity in recording")
@@ -105,20 +105,13 @@ class SoundListener:
             raise RuntimeError(message) from e
 
     def _load_and_cache(self, path: str):
-        import os
-
-        cache_path = f"{path}_{self.used_sr}_{self.degree}_{self.cut_off}.npy"
-
-        if os.path.exists(cache_path) and os.path.exists(path):
-            if os.path.getmtime(cache_path) > os.path.getmtime(path):
-                return np.load(cache_path)
-        if not os.path.exists(path):
-            raise FileNotFoundError(path)
-
-        waveform, _ = librosa.load(path, sr=self.used_sr)
-        waveform = self._filtering(waveform)
-        np.save(cache_path, waveform)
-        return waveform
+        return load_filtered_sample(
+            path,
+            cache_dir=get_path_relative_to_exe("cache", "sound-samples"),
+            sample_rate=self.used_sr,
+            numerator=self._b,
+            denominator=self._a,
+        )
 
     def _filtering(self, waveform):
         return filtfilt(self._b, self._a, waveform)
