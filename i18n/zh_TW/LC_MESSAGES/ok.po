@@ -42,8 +42,8 @@ msgstr "極軌技快速鍵"
 msgid "Your computer's local time when the monthly card will popup, hour in (1-24)"
 msgstr "月卡彈出時的電腦本地時間，小時 (1-24)"
 
-msgid "[内置代码]"
-msgstr "[內建代碼]"
+msgid "内置代码"
+msgstr "內建代碼"
 
 msgid "{combo}: {} 删除成功"
 msgstr "{combo}: {} 刪除成功"
@@ -197,9 +197,6 @@ msgstr "點按時長倍率"
 
 msgid "点按模式专用。用于微调每次按键的持续时间"
 msgstr "點按模式專用。用於微調每次按鍵的持續時間"
-
-msgid "编辑名称"
-msgstr "編輯名稱"
 
 msgid "自动完成一轮或多轮钓鱼"
 msgstr "自動完成一輪或多輪釣魚"
@@ -831,8 +828,8 @@ msgstr "異象家具"
 msgid "每2小时重新登入"
 msgstr "每2小時重新登入"
 
-msgid "除了选择内建存在的 [{combo}] 外,您也可以自己输入名称来建立自己的 [{combo}]。"
-msgstr "除了選擇內建存在的 [{combo}] 外,您也可以自己輸入名稱來建立自己的 [{combo}]。"
+msgid "除了选择内建存在的 [{combo}] 外,您也可以自己输入名称来建立自己的 [文本型{combo}]。"
+msgstr "除了選擇內建存在的 [{combo}] 外,您也可以自己輸入名稱來建立自己的 [文字型{combo}]。"
 
 msgid ""
 "<b>外置代码用法:</b><br>"
@@ -851,6 +848,12 @@ msgstr ""
 
 msgid "九百九十九夜"
 msgstr "九百九十九夜"
+
+msgid "商店购买"
+msgstr "商店購買"
+
+msgid "纽扣商店购买异构单元"
+msgstr "鈕扣商店購買異構單元"
 
 msgid "巧克力火山-底层最左边的篝火"
 msgstr "巧克力火山-底層最左邊的篝火"
@@ -944,8 +947,9 @@ msgstr ""
 msgid "大世界检测失败: 请检查游戏内 UI 透明度是否已设置为 1.0。"
 msgstr "大世界檢測失敗: 請檢查遊戲內 UI 透明度是否已設置為 1.0。"
 
-msgid "当前 CPU 不支持 AVX2, 无法运行 OpenVINO 2026 CPU 推理；自动战斗的目标检测将不可用，交战流畅度将受到影响。"
-msgstr "目前 CPU 不支援 AVX2，無法執行 OpenVINO 2026 CPU 推理；自動戰鬥的目標檢測將不可用，交戰流暢度將受到影響。"
+#, python-brace-format
+msgid "当前 CPU 不支持 AVX2, OpenVINO 检测器 {model} 无法启用。"
+msgstr "目前 CPU 不支援 AVX2，無法啟用 OpenVINO 偵測器 {model}。"
 
 msgid "战斗后等待至时长上限"
 msgstr "戰鬥後等待至時長上限"
@@ -971,8 +975,11 @@ msgstr "繼續贈禮"
 msgid "停止"
 msgstr "停止"
 
-msgid "在游戏赠礼页点击{}。点击礼物卡片可设定优先级，再次点击取消。"
-msgstr "在遊戲贈禮頁點擊{}。點擊禮物卡片可設定優先級，再次點擊取消。"
+msgid "在游戏赠礼页点击{}"
+msgstr "在遊戲贈禮頁點擊{}"
+
+msgid "点击礼物卡片可设定优先级，再次点击取消"
+msgstr "點擊禮物卡片可設定優先級，再次點擊取消"
 
 msgid "赠礼状态"
 msgstr "贈禮狀態"
@@ -1126,8 +1133,8 @@ msgstr "資料管理"
 msgid "关闭"
 msgstr "關閉"
 
-msgid "[外置代码]"
-msgstr "[外置代碼]"
+msgid "外置代码"
+msgstr "外置代碼"
 
 msgid "打开外置代码目录"
 msgstr "開啟外置程式碼目錄"
@@ -1249,14 +1256,15 @@ msgstr "隊伍識別"
 msgid "提示"
 msgstr "提示"
 
-msgid "<p><b style=\"color: #d83b01;\">注意：</b>此面板 <b style=\"color: #d83b01;\">不会</b> 在进入战斗或更换阵容时实时自动刷新或同步显示。<br>这是个用于向数据库关联或添加 <b style=\"color: #0078d7;\">角色特征</b> 的工具面板。<br>点击 <b style=\"color: #0078d7;\">{scan_team}</b> 后点击 <b style=\"color: #0078d7;\">关联或添加</b> 特征, 自动战斗时就会识别对应的角色。<br>如果不想管理 <b style=\"color: #0078d7;\">角色特征</b>, 可以直接使用 <b style=\"color: #0078d7;\">{fixed_team}</b> 功能。</p>"
-msgstr "<p><b style=\"color: #d83b01;\">注意：</b>此面板 <b style=\"color: #d83b01;\">不會</b> 在進入戰鬥或更換陣容時即時自動刷新或同步顯示。<br>這是個用於向資料庫關聯或新增 <b style=\"color: #0078d7;\">角色特徵</b> 的工具面板。<br>點擊 <b style=\"color: #0078d7;\">{scan_team}</b> 後點擊 <b style=\"color: #0078d7;\">關聯或新增</b> 特徵, 自動戰鬥時就會識別對應的角色。<br>如果不想管理 <b style=\"color: #0078d7;\">角色特徵</b>, 可以直接使用 <b style=\"color: #0078d7;\">{fixed_team}</b> 功能。</p>"
+msgid "<p><b style=\"color: #d83b01;\">注意：</b>此面板 <b style=\"color: #d83b01;\">不会</b> 在进入战斗或更换阵容时实时自动刷新或同步显示。<br>这是个用于向数据库关联或添加 [角色特征] 的工具面板。<br>点击 [{scan_team}] 后点击 [关联或添加] 特征, 自动战斗时就会识别对应的角色。<br>如果不想管理 [角色特征], 可以直接使用 [{fixed_team}] 功能。</p>"
+msgstr "<p><b style=\"color: #d83b01;\">注意：</b>此面板 <b style=\"color: #d83b01;\">不會</b> 在進入戰鬥或更換陣容時即時自動刷新或同步顯示。<br>這是個用於向資料庫關聯或新增 [角色特徵] 的工具面板。<br>點擊 [{scan_team}] 後點擊 [關聯或新增] 特徵, 自動戰鬥時就會識別對應的角色。<br>如果不想管理 [角色特徵], 可以直接使用 [{fixed_team}] 功能。</p>"
 
-msgid "<p>用于配置并保存常用的 4 人队伍阵容与出招表, 修改后立即生效。<br>点击 <b style=\"color: #0078d7;\">{apply_preset}</b> 可一键更新应用方案中各角色的出招表 (未选择出招表则保持原配置不变)。<br>开启 <b style=\"color: #0078d7;\">{fixed_preset}</b> 后自动战斗将直接采用此阵容, 无需等待特征识别 (未录入特征的角色亦可直接战斗)。<br>点击 <b style=\"color: #0078d7;\">{fill_scan}</b> 可将上方特征扫描识别出的队伍角色快速填入当前方案。</p>"
-msgstr "<p>用於配置並儲存常用的 4 人隊伍陣容與出招表, 修改後立即生效。<br>點擊 <b style=\"color: #0078d7;\">{apply_preset}</b> 可一鍵更新套用方案中各角色的出招表 (未選擇出招表則保持原配置不變)。<br>開啟 <b style=\"color: #0078d7;\">{fixed_preset}</b> 後自動戰鬥將直接採用此陣容, 無需等待特徵識別 (未錄入特徵的角色亦可直接戰鬥)。<br>點擊 <b style=\"color: #0078d7;\">{fill_scan}</b> 可將上方特徵掃描識別出的隊伍角色快速填入當前方案。</p>"
+msgid "<p>用于配置并保存常用的 4 人队伍阵容与出招表, 修改后立即生效。<br>方案中的 1~4 号位仅用于 [{fixed_preset}] 功能; 已绑定特征的角色放在哪个号位都可以, 不影响识别。<br>点击 [{apply_preset}] 可一键更新应用方案中各角色的出招表 (未选择出招表则保持原配置不变)。<br>开启 [{fixed_preset}] 后自动战斗将直接采用此阵容, 无需等待特征识别 (未录入特征的角色亦可直接战斗)。<br>点击 [{fill_scan}] 可将上方特征扫描识别出的队伍角色快速填入当前方案。</p>"
+msgstr "<p>用於配置並儲存常用的 4 人隊伍陣容與出招表, 修改後立即生效。<br>方案中的 1~4 號位僅用於[{fixed_preset}]功能；已綁定特徵的角色放在哪個號位都可以，不影響識別。<br>點擊 [{apply_preset}] 可一鍵更新套用方案中各角色的出招表 (未選擇出招表則保持原配置不變)。<br>開啟 [{fixed_preset}] 後自動戰鬥將直接採用此陣容, 無需等待特徵識別 (未錄入特徵的角色亦可直接戰鬥)。<br>點擊 [{fill_scan}] 可將上方特徵掃描識別出的隊伍角色快速填入當前方案。</p>"
 
-msgid "OpenVINO 单次推理超时，已自动关闭目标检测；重启程序后会重新尝试启用。"
-msgstr "OpenVINO 單次推論超時，已自動關閉目標檢測；重啟程式後會重新嘗試啟用。"
+#, python-brace-format
+msgid "OpenVINO 检测器 {model} 推理超时, 已自动停用。重启程序后将重新尝试启用。"
+msgstr "OpenVINO 偵測器 {model} 推論逾時，已自動停用。重新啟動程式後將再次嘗試啟用。"
 
 msgid "批量删除"
 msgstr "批量刪除"
@@ -1306,8 +1314,8 @@ msgstr "角色"
 msgid "指令"
 msgstr "指令"
 
-msgid "请先应用外置代码更改后再运行测试."
-msgstr "請先套用外置代碼變更後再運行測試."
+msgid "请先应用更改后再运行测试."
+msgstr "請先套用變更後再執行測試."
 
 msgid "角色工具任务未注册"
 msgstr "角色工具任務未註冊"
@@ -1552,3 +1560,289 @@ msgstr "吉他"
 
 msgid "选择与游戏当前演奏界面一致的乐器"
 msgstr "選擇與遊戲目前演奏畫面一致的樂器"
+
+msgid "文件列表已变化, 无法自动更新, 请重新导入."
+msgstr "檔案清單已變更, 無法自動更新, 請重新匯入."
+
+msgid "本地源码已修改, 已跳过自动更新."
+msgstr "本機原始碼已修改, 已略過自動更新."
+
+msgid "本地安装文件缺失, 请重新导入."
+msgstr "本機安裝檔案遺失, 請重新匯入."
+
+msgid "无法读取工坊安装记录, 请检查 workshop_installs.json."
+msgstr "無法讀取工坊安裝記錄, 請檢查 workshop_installs.json."
+
+msgid "下载的方案与更新信息不一致, 请刷新工坊后重试."
+msgstr "下載的方案與更新資訊不一致, 請重新整理工坊後重試."
+
+msgid "一鍵更新"
+msgstr "一鍵更新"
+
+msgid "更新"
+msgstr "更新"
+
+msgid "更新到 {}"
+msgstr "更新至 {}"
+
+msgid "已是最新"
+msgstr "已是最新"
+
+msgid "正在更新出招表..."
+msgstr "正在更新出招表..."
+
+msgid "已更新 {} 份方案, {} 项失败"
+msgstr "已更新 {} 份方案, {} 項失敗"
+
+msgid "更新失败"
+msgstr "更新失敗"
+
+msgid "请等待当前导入或导出完成后再更新."
+msgstr "請等待目前匯入或匯出完成後再更新."
+
+msgid "加载失败"
+msgstr "載入失敗"
+
+msgid "方案"
+msgstr "方案"
+
+msgid "重命名"
+msgstr "重新命名"
+
+msgid ""
+"角色: {character}\n"
+"出招表: {combo}\n"
+"出错位置: {location}\n"
+"{error_type}: {detail}\n"
+"可能与接口或依赖不兼容, 请至工坊更新方案或将此信息反馈给方案作者."
+msgstr ""
+"角色: {character}\n"
+"出招表: {combo}\n"
+"出錯位置: {location}\n"
+"{error_type}: {detail}\n"
+"可能與介面或相依套件不相容, 請至工坊更新方案或將此資訊回報給方案作者."
+
+msgid "找不到模块加载器"
+msgstr "找不到模組載入器"
+
+msgid "外置角色模块必须且只能定义一个 BaseChar 子类"
+msgstr "外置角色模組必須且只能定義一個 BaseChar 子類別"
+
+msgid "角色实现标识重复: {impl_id}"
+msgstr "角色實作識別碼重複: {impl_id}"
+
+msgid "本次仅刷所选类型及其目标; 成功结束后才按循环模式更新下次目标。"
+msgstr "本次僅刷所選類型及其目標; 成功結束後才按循環模式更新下次目標。"
+
+msgid "每次日常仅刷当前目标, 本次不在多个目标间分配体力。\n停用: 下次仍刷当前目标。\n自动循环序号/目标: 成功结束后切到同类型的下一个序号或奖励目标, 末项后回到首项。\n自定义循环: 成功结束后按下方序列更新下次目标; 失败或跳过时不切换。"
+msgstr "每次日常僅刷目前目標, 本次不在多個目標間分配體力。\n停用: 下次仍刷目前目標。\n自動循環序號/目標: 成功結束後切到同類型的下一個序號或獎勵目標, 末項後回到首項。\n自訂循環: 成功結束後按下方序列更新下次目標; 失敗或跳過時不切換。"
+
+msgid "按列表顺序轮换, 末项后回到首项; 每次日常只刷一个目标, 下次运行才刷下一个。\n数字是副本序号, 不是次数; 例如「异能升级材料: 1」表示该类型的第1项。\n首次仍刷上方当前目标; 若其不在序列中, 成功后将下次目标设为序列首项; 空序列不切换。"
+msgstr "按清單順序輪換, 末項後回到首項; 每次日常只刷一個目標, 下次執行才刷下一個。\n數字是副本序號, 不是次數; 例如「異能升級材料: 1」表示該類型的第1項。\n首次仍刷上方目前目標; 若其不在序列中, 成功後將下次目標設為序列首項; 空序列不切換。"
+
+#, python-brace-format
+msgid "按今日累计消耗计算, 扣除已消耗体力; 每份奖励{cost}体力, 剩余目标向上取整。\n今日已消耗180体力或活跃度达100时跳过; 体力不足时仅刷可领取的次数。"
+msgstr "按今日累計消耗計算, 扣除已消耗體力; 每份獎勵{cost}體力, 剩餘目標向上取整。\n今日已消耗180體力或活躍度達100時跳過; 體力不足時僅刷可領取的次數。"
+
+msgid "筛选"
+msgstr "篩選"
+
+msgid "阵容关键词"
+msgstr "陣容關鍵詞"
+
+msgid "输入关键词后按 Enter 添加"
+msgstr "輸入關鍵詞後按 Enter 新增"
+
+msgid "移除关键词 {}"
+msgstr "移除關鍵詞 {}"
+
+msgid "展开筛选"
+msgstr "展開篩選"
+
+msgid "收起筛选"
+msgstr "收起篩選"
+
+msgid "清空筛选"
+msgstr "清空篩選"
+
+#, python-brace-format
+msgid "已安装: {installed}\n最新版本: {latest}"
+msgstr "已安裝: {installed}\n最新版本: {latest}"
+
+#, python-brace-format
+msgid "显示 {} / {} 个方案"
+msgstr "顯示 {} / {} 個方案"
+
+msgid "没有匹配的方案"
+msgstr "沒有符合條件的方案"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "异象巡礼"
+msgstr "異象巡禮"
+
+msgid "按目标清单顺序进行异象巡礼"
+msgstr "按目標清單順序進行異象巡禮"
+
+msgid "目标"
+msgstr "目標"
+
+msgid "轮换起始日期"
+msgstr "輪替起始日期"
+
+msgid "按清单顺序循环, 末项后回到首项; 重复选择表示重复挑战同一目标"
+msgstr "按清單順序循環, 最後一項結束後回到第一項; 重複選擇表示重複挑戰同一目標"
+
+msgid "可选, 格式 YYYY-MM-DD。起始日期所在周为第一周, 每逢周一按清单推进3项。本周已领取次数也计入进度。留空则每次从清单首项开始循环。"
+msgstr "選填, 格式為 YYYY-MM-DD。起始日期所在的那週為第一週, 從下一週起每逢週一按清單推進 3 項。本週已領取的次數也會計入進度。留空則每次從清單第一項開始循環。"
+
+msgid "每周开始运行日"
+msgstr "每週開始執行日"
+
+msgid "仅在所选星期至周日运行, 本周更早的日期会跳过。"
+msgstr "僅在所選星期至週日執行, 本週更早的日期會跳過。"
+
+msgid "周一"
+msgstr "週一"
+
+msgid "周二"
+msgstr "週二"
+
+msgid "周三"
+msgstr "週三"
+
+msgid "周四"
+msgstr "週四"
+
+msgid "周五"
+msgstr "週五"
+
+msgid "周六"
+msgstr "週六"
+
+msgid "周日"
+msgstr "週日"
+
+
+msgid "Close"
+msgstr "關閉"
+
+
+msgid "Drag to reorder"
+msgstr "拖曳排序"
+
+
+msgid "Failed"
+msgstr "失敗"
+
+
+msgid "Include in this daily routine"
+msgstr "加入本次日常任務"
+
+
+msgid "Name"
+msgstr "名稱"
+
+
+msgid "No tasks available."
+msgstr "目前沒有可用任務。"
+
+
+msgid "Pause"
+msgstr "暫停"
+
+
+msgid "Paused"
+msgstr "已暫停"
+
+
+msgid "Pending"
+msgstr "待執行"
+
+
+msgid "Queued"
+msgstr "排隊中"
+
+
+msgid "Reset"
+msgstr "重設"
+
+
+msgid "Resume"
+msgstr "繼續"
+
+
+msgid "Routine settings"
+msgstr "日常設定"
+
+
+msgid "Run info"
+msgstr "執行資訊"
+
+
+msgid "Running"
+msgstr "執行中"
+
+
+msgid "Select a task to see its settings."
+msgstr "選擇任務以查看其設定。"
+
+
+msgid "Skipped"
+msgstr "已略過"
+
+
+msgid "Start"
+msgstr "開始"
+
+
+msgid "Stop"
+msgstr "停止"
+
+
+msgid "Succeeded"
+msgstr "成功"
+
+
+msgid "Task settings"
+msgstr "任務設定"
+
+
+msgid "Value"
+msgstr "數值"
+
+
+msgid "检测到该方案包含外置代码, 是否同时删除对应的代码文件?"
+msgstr "偵測到此方案包含外置程式碼, 是否同時刪除對應的程式碼檔案?"
+
+
+msgid "角色列表"
+msgstr "角色列表"
+
+msgid "音轨"
+msgstr "音軌"
+
+msgid "已选音轨"
+msgstr "已選音軌"
+
+msgid "选中音符"
+msgstr "選中音符"
+
+msgid "体力本"
+msgstr "體力本"
+
+msgid "允许约会目标兜底"
+msgstr "允許約會目標備援"
+
+msgid "支持正则表达式匹配目标名称, 留空时选择顶部可选目标"
+msgstr "支援以正規表示式比對目標名稱, 留白時選擇最上方可選目標"
+
+msgid "指定目标找不到或不可用时, 尝试选择顶部可选目标"
+msgstr "指定目標找不到或無法選取時, 嘗試選擇最上方可選目標"
+
+msgid "领奖失败时留在副本"
+msgstr "領獎失敗時留在副本"
+
+msgid "领奖失败时停留在副本并通知"
+msgstr "領獎失敗時留在副本並通知"

@@ -56,15 +56,13 @@ class CustomChar(BaseChar):
             self.logger.warning(f"No custom char info found for {self.ufn_name}")
 
     def describe_role(self):
-        return RoleProfile(
-            role=Planner.Role.SUB_DPS,
-            field_preference=Planner.FieldPreference.SUB_DPS,
-        )
+        return RoleProfile(role=Planner.Role.SUB_DPS)
 
-    def combat_plan(self, context):
+    def combat_plan(self):
         if not self.parsed_combo:
-            return super().combat_plan(context)
+            return super().combat_plan()
 
+        plan = self.plan()
         tags = {Planner.ActionTag.LEGACY_COMBO, Planner.ActionTag.DAMAGE}
         reason = "legacy combo ready"
         if self.skill_available():
@@ -73,17 +71,16 @@ class CustomChar(BaseChar):
         if self.ultimate_available():
             tags.add(Planner.ActionTag.ULTIMATE_ACTION)
 
-        return self.plan(
-            self.planner_action(
-                name="legacy_combo",
-                tags=tags,
-                slot=Planner.ActionSlot.LEGACY_COMBO,
-                execute=self.execute_legacy_combo_action,
-                reason=reason,
-            )
+        plan.register(
+            self.execute_legacy_combo_action,
+            name="legacy_combo",
+            tags=tags,
+            slot=Planner.ActionSlot.LEGACY_COMBO,
+            reason=reason,
         )
+        return plan
 
-    def execute_legacy_combo_action(self, context=None):
+    def execute_legacy_combo_action(self):
         self._execute_parsed_combo()
         return True
 

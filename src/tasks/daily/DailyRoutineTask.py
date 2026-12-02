@@ -7,6 +7,7 @@ from ok import TaskDisabledException
 from ok.util.config import Config
 
 from src.tasks.AnomalyHunter import AnomalyHunter
+from src.tasks.AnomalyPilgrimage import AnomalyPilgrimage
 from src.tasks.AnomalyTask import AnomalyTask
 from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.daily.CinemaDateTask import CinemaDateTask
@@ -17,6 +18,7 @@ from src.tasks.daily.DailyClaimTask import DailyClaimTask
 from src.tasks.daily.FountainTask import FountainTask
 from src.tasks.daily.FurnitureTask import FurnitureTask
 from src.tasks.daily.GiftTask import GiftTask
+from src.tasks.daily.StoreTask import StoreTask
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
 __all__ = ["DailyRoutineEntry", "DailyRoutineTask", "selection_is_complete"]
@@ -31,11 +33,14 @@ class DailyRoutineEntry:
     daily_config: bool = False
 
 
+_ANOMALY_HUNTER_ID = "daily_anomaly_hunter"
+
 DAILY_ROUTINE_ENTRIES = (
+    DailyRoutineEntry("anomaly_pilgrimage", AnomalyPilgrimage, daily_config=True),
     DailyRoutineEntry("natural_stamina_continuation", NaturalStaminaContinuation),
     DailyRoutineEntry("daily_anomaly", AnomalyTask, True, "daily_anomaly", daily_config=True),
     DailyRoutineEntry(
-        "daily_anomaly_hunter", AnomalyHunter, False, "daily_anomaly", daily_config=True
+        _ANOMALY_HUNTER_ID, AnomalyHunter, False, "daily_anomaly", daily_config=True
     ),
     DailyRoutineEntry("coffee", CoffeeTask),
     DailyRoutineEntry("daily_claim", DailyClaimTask, True),
@@ -44,6 +49,7 @@ DAILY_ROUTINE_ENTRIES = (
     DailyRoutineEntry("furniture", FurnitureTask),
     DailyRoutineEntry("gift", GiftTask),
     DailyRoutineEntry("daily_activity", DailyActivityTask),
+    DailyRoutineEntry("store_purchase", StoreTask),
 )
 
 
@@ -130,10 +136,19 @@ class _DailyTaskSchema:
     config_type: dict
 
 
-class _RoutineResult(StrEnum):
+class _RoutineStatus(StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
     SUCCESS = "success"
     FAILED = "failed"
     SKIPPED = "skipped"
+
+
+@dataclass
+class _SingleTaskRequest:
+    task_id: str
+    started: bool = False
+    cancelled: bool = False
 
 
 class _DailyTaskConfig(Config):
@@ -169,8 +184,8 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         self.support_schedule_task = True
         self.show_in_task_tab = False
         self.visible = False
-        self.task_status = {"success": [], "failed": [], "skipped": [], "pending": []}
-        self.current_task_key = None
+        self.task_status: dict[str, _RoutineStatus] = {}
+        self.single_task_request: _SingleTaskRequest | None = None
         self._active_routine_task = None
         self.routine_task_configs = None
         self.default_config[self.CONF_ITEMS] = self.default_items()
@@ -203,11 +218,47 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
     def entries_by_id():
         return {entry.task_id: entry for entry in DAILY_ROUTINE_ENTRIES}
 
+    @property
+    def current_task_key(self):
+        return next(
+            (key for key, status in self.task_status.items() if status == _RoutineStatus.RUNNING),
+            None,
+        )
+
+    @property
+    def has_pending_items(self):
+        return _RoutineStatus.PENDING in self.task_status.values()
+
+    def queue_batch_status(self):
+        task_ids = [item["id"] for item in self.normalize_items() if item["enabled"]]
+        self.task_status = dict.fromkeys(task_ids, _RoutineStatus.PENDING)
+        return task_ids
+
+    def request_single_task(self, task_id):
+        request = _SingleTaskRequest(task_id)
+        self.single_task_request = request
+        self.task_status = {task_id: _RoutineStatus.PENDING}
+        return request
+
+    def clear_unfinished_statuses(self):
+        if self.has_pending_items or self.current_task_key is not None:
+            self.task_status = {
+                key: status
+                for key, status in self.task_status.items()
+                if status not in (_RoutineStatus.PENDING, _RoutineStatus.RUNNING)
+            }
+
     def on_create(self):
         self.routine_task_configs = Config(
             self.TASK_CONFIGS_FILE_NAME,
             self.default_task_configs(),
         )
+        hunter_config = self.routine_task_configs[_ANOMALY_HUNTER_ID]
+        target_key = AnomalyHunter.CONF_HUNTER_TARGET
+        target = hunter_config.get(target_key)
+        migrated = AnomalyHunter.migrate_target(target)
+        if migrated != target:
+            self.routine_task_configs[_ANOMALY_HUNTER_ID] = {**hunter_config, target_key: migrated}
         self.normalize_items()
 
     def normalize_items(self):
@@ -216,26 +267,35 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         raw_item_list = raw_items if isinstance(raw_items, list) else []
         normalized = []
         seen = set()
+        enabled_groups = set()
         for item in raw_item_list:
             if not isinstance(item, dict):
                 continue
             task_id = item.get("id")
             if task_id not in entries or task_id in seen:
                 continue
-            normalized.append({"id": task_id, "enabled": bool(item.get("enabled", False))})
+            group = entries[task_id].exclusive_group
+            enabled = bool(item.get("enabled", False)) and group not in enabled_groups
+            if enabled and group:
+                enabled_groups.add(group)
+            normalized.append({"id": task_id, "enabled": enabled})
             seen.add(task_id)
-        for entry in DAILY_ROUTINE_ENTRIES:
-            if entry.task_id not in seen:
-                normalized.append({"id": entry.task_id, "enabled": entry.enabled_by_default})
 
-        enabled_groups = set()
-        for item in normalized:
-            entry = entries[item["id"]]
-            if item["enabled"] and entry.exclusive_group:
-                if entry.exclusive_group in enabled_groups:
-                    item["enabled"] = False
-                else:
-                    enabled_groups.add(entry.exclusive_group)
+        # Insert missing tasks after their default predecessor without moving saved tasks.
+        insert_at = 0
+        for task_id, entry in entries.items():
+            if task_id in seen:
+                insert_at = next(
+                    index + 1 for index, item in enumerate(normalized) if item["id"] == task_id
+                )
+                continue
+            group = entry.exclusive_group
+            enabled = entry.enabled_by_default and group not in enabled_groups
+            if enabled and group:
+                enabled_groups.add(group)
+            normalized.insert(insert_at, {"id": task_id, "enabled": enabled})
+            insert_at += 1
+
         if raw_items != normalized:
             self.config[self.CONF_ITEMS] = deepcopy(normalized)  # pyright: ignore[reportOptionalSubscript]
         return normalized
@@ -290,7 +350,8 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
                 item["enabled"] = True
             elif group not in assigned_groups:
                 item["enabled"] = selected_groups.get(group, item["id"]) == item["id"]
-                assigned_groups.add(group)
+                if item["enabled"]:
+                    assigned_groups.add(group)
             else:
                 item["enabled"] = False
         return self.set_items(items)
@@ -375,7 +436,28 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             task.config_type = original_type
 
     def run(self):
-        super().run()
+        request, self.single_task_request = self.single_task_request, None
+        try:
+            if request is not None:
+                if request.cancelled:
+                    raise TaskDisabledException()
+                task_id = request.task_id
+                try:
+                    task = self.task_for_id(task_id)
+                except DailyTaskRegistryAmbiguousError:
+                    self.task_status[task_id] = _RoutineStatus.FAILED
+                    raise
+                if task is None or task.enabled or task.running:
+                    self.task_status[task_id] = _RoutineStatus.SKIPPED
+                else:
+                    self._run_routine_task(task_id, task, single_request=request)
+                return
+            super().run()
+            self._run_batch()
+        finally:
+            self.clear_unfinished_statuses()
+
+    def _run_batch(self):
         try:
             self.do_run()
         except TaskDisabledException as error:
@@ -387,93 +469,90 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             raise
         except Exception as error:
             self.screenshot("daily_routine_unexpected_exception")
-            if self.current_task_key:
-                self.info_set("当前失败任务", self.current_task_key)
             self._print_result(interrupted=True)
             self.log_error("DailyRoutineTask error", error)
             raise
 
     def do_run(self) -> bool:
         self.scene.set_logged_in(False)
-        items = self.normalize_items()
-        selected = [item for item in items if item["enabled"]]
-        if not selected:
-            self.log_info("日常任务没有已选任务，跳过执行")
-            return True
-        tasks = []
-        for item in selected:
-            try:
-                tasks.append(self.task_for_id(item["id"]))
-            except DailyTaskRegistryAmbiguousError:
-                continue
-        if routine_has_active_tasks([task for task in tasks if task is not None]):
-            self.log_warning("日常任务中的任务已在运行或排队，跳过重复入队")
-            return False
-        self._reset_task_status(items)
-        self.current_task_key = None
-        self.log_info("开始执行日常任务")
-        for item in items:
-            self._execute_routine_item(item)
-        self.ensure_main()
-        self._print_result()
-        self.log_info("结束执行日常任务")
-        return not self.task_status["failed"]
-
-    def _execute_routine_item(self, item):
-        task_id = item["id"]
-        task = None
-        result = _RoutineResult.SKIPPED
+        task_ids = self.queue_batch_status()
         try:
-            if item["enabled"]:
-                task = self.task_for_id(task_id)
-                if task is None:
-                    self.log_info(f"任务不支持当前语言, 跳过: {task_id}")
-                else:
-                    self.current_task_key = task_id
-                    result = self._run_routine_task(task_id, task)
+            if not task_ids:
+                self.log_info("日常任务没有已选任务，跳过执行")
+                return True
+            tasks = {}
+            for task_id in task_ids:
+                try:
+                    tasks[task_id] = self.task_for_id(task_id)
+                except DailyTaskRegistryAmbiguousError as error:
+                    self.task_status[task_id] = _RoutineStatus.FAILED
+                    self.log_error(str(error))
+                    self.screenshot(f"daily_routine_fail_{task_id}")
+            if routine_has_active_tasks(task for task in tasks.values() if task is not None):
+                self.log_warning("日常任务中的任务已在运行或排队，跳过重复入队")
+                return False
+            self.log_info("开始执行日常任务")
+            for task_id, task in tasks.items():
+                self._execute_routine_item(task_id, task)
+            self.ensure_main(check_exit=True)
+            self._print_result()
+            self.log_info("结束执行日常任务")
+            return _RoutineStatus.FAILED not in self.task_status.values()
+        finally:
+            self.clear_unfinished_statuses()
+
+    def _execute_routine_item(self, task_id, task):
+        if task is None:
+            self.task_status[task_id] = _RoutineStatus.SKIPPED
+            self.log_info(f"任务不支持当前语言, 跳过: {task_id}")
+            return
+        try:
+            self._run_routine_task(task_id, task)
         except TaskDisabledException:
             raise
         except Exception as error:
-            name = task.name if task is not None else task_id
-            self.log_error(f"任务运行失败: {name}", error)
-            result = _RoutineResult.FAILED
-        finally:
-            self.current_task_key = None
-
-        self.task_status["pending"].remove(task_id)
-        self.task_status[result].append(task_id)
-        if result == _RoutineResult.FAILED:
+            self.log_error(f"任务运行失败: {task.name}", error)
+        result = self.task_status[task_id]
+        if result == _RoutineStatus.FAILED:
             self.screenshot(f"daily_routine_fail_{task_id}")
-        if task is not None and result != _RoutineResult.SKIPPED:
-            message = "任务完成" if result == _RoutineResult.SUCCESS else "任务失败"
+        if result != _RoutineStatus.SKIPPED:
+            message = "任务完成" if result == _RoutineStatus.SUCCESS else "任务失败"
             self.log_info(f"{message}: {task.name}")
 
-    def _run_routine_task(self, task_id, task) -> _RoutineResult:
-        """Map True, False and None task outcomes to success, failure and skipping."""
-        self.info_set("当前任务", task.name)
-        self.log_info(f"开始任务: {task.name}")
-        self.ensure_main()
-        with self._active_task_context(task_id, task):
-            result = task.do_run()
-            if hasattr(task, "on_daily_end"):
-                task.on_daily_end(result)
+    def _run_routine_task(self, task_id, task, *, single_request: _SingleTaskRequest | None = None):
+        self.task_status[task_id] = _RoutineStatus.RUNNING
+        try:
+            task.info_clear()
+            self.info_set("当前任务", task.name)
+            if single_request is None:
+                self.log_info(f"开始任务: {task.name}")
+            else:
+                single_request.started = True
+                super().run()
+            self.ensure_main(check_exit=True)
+            with self._active_task_context(task_id, task):
+                result = task.do_run()
+                if single_request is None and hasattr(task, "on_daily_end"):
+                    task.on_daily_end(result)
+        except TaskDisabledException:
+            raise
+        except Exception as error:
+            self.task_status[task_id] = _RoutineStatus.FAILED
+            task.info_set("Error", str(error))
+            raise
         if result is None:
-            return _RoutineResult.SKIPPED
-        return _RoutineResult.SUCCESS if result else _RoutineResult.FAILED
-
-    def _reset_task_status(self, items):
-        self.task_status = {
-            "success": [],
-            "failed": [],
-            "skipped": [],
-            "pending": [item["id"] for item in items],
-        }
+            self.task_status[task_id] = _RoutineStatus.SKIPPED
+        else:
+            self.task_status[task_id] = _RoutineStatus.SUCCESS if result else _RoutineStatus.FAILED
 
     def _print_result(self, interrupted=False):
         results = {
-            status: [self._task_display_name(task_id) for task_id in task_ids]
-            for status, task_ids in self.task_status.items()
-            if status in ("success", "failed", "skipped")
+            status: [
+                self._task_display_name(task_id)
+                for task_id, item_status in self.task_status.items()
+                if item_status == status
+            ]
+            for status in ("success", "failed", "skipped")
         }
         self.info_set("success", f"{results['success']}")
         self.info_set("failed", f"{results['failed']}")

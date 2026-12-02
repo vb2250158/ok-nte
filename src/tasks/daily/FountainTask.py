@@ -16,7 +16,7 @@ class FountainTask(NTEOneTimeTask, BaseNTETask):
     SIGN_MODE_COIN = "捞币"
     DOMAIN_ENTRY_POS = (0.668, 0.150)
     DOMAIN_CONFIRM_POS = (0.917, 0.335)
-    PHONE_BOOTH_BOX = (0.300, 0.420, 0.400, 0.545)
+    PHONE_BOOTH_BOX = (0.348, 0.426, 0.437, 0.574)
     ICECAR_LIGHT_BOX = (0.650, 0.350, 0.885, 0.600)
     FOUNTAIN_SIGN_COUNT_BOX = (0.695, 0.492, 0.771, 0.650)
     FOUNTAIN_SIGN_BTN_BOX = (0.655, 0.570, 0.790, 0.645)
@@ -25,7 +25,7 @@ class FountainTask(NTEOneTimeTask, BaseNTETask):
     SIGN_SKIP_TIMEOUT = 20
     TASK_TIMEOUT = 180
     TASK_RETRY_COUNT = 1
-    FOUNTAIN_SIGN_COUNT_RE = re.compile(r"(\d+)/(\d+)")
+    FOUNTAIN_SIGN_COUNT_RE = re.compile(r"(?<!\d)(\d++)/(\d++)")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -53,10 +53,13 @@ class FountainTask(NTEOneTimeTask, BaseNTETask):
             raise
 
     def do_run(self) -> bool:
+        # try init ocr
+        self.ocr(box=self.pos.screen.center.to_box())
+
         sign_mode = self.config.get(self.CONF_SIGN_MODE, self.SIGN_MODE_SIGN)
         last_error = None
         for attempt in range(1, self.TASK_RETRY_COUNT + 2):
-            self._fountain_task_start = time.time()
+            self._fountain_task_start = self.clock.now()
             self.log_info(f"attempt {attempt}/{self.TASK_RETRY_COUNT + 1}")
             try:
                 if self.run_fountain_flow(sign_mode):
@@ -88,7 +91,7 @@ class FountainTask(NTEOneTimeTask, BaseNTETask):
 
     def check_fountain_task_timeout(self):
         start = getattr(self, "_fountain_task_start", None)
-        if start is not None and time.time() - start >= self.TASK_TIMEOUT:
+        if start is not None and self.clock.now() - start >= self.TASK_TIMEOUT:
             raise TimeoutError(f"timed out after {self.TASK_TIMEOUT}s")
 
     def release_fountain_move_keys(self):
@@ -98,14 +101,14 @@ class FountainTask(NTEOneTimeTask, BaseNTETask):
 
     def transport_to_fountain_teleport(self):
         self.ensure_main(time_out=30)
-        self.open_f1_domain_page()
+        self.open_f1_domain()
         self.operate_click(*self.DOMAIN_ENTRY_POS, after_sleep=1)
         self.operate_click(*self.DOMAIN_CONFIRM_POS, after_sleep=2)
         self.click_traval_button()
         self.wait_in_team(time_out=300, settle_time=0.25)
         self.sleep(0.5)
         box = self.box_of_screen(*self.PHONE_BOOTH_BOX, name="fountain_phone_booth")
-        self.click_map_teleport(box)
+        self.click_map_teleport(box, zoom="low")
         self.wait_in_team(time_out=300, settle_time=0.25)
         self.sleep(1)
 
@@ -194,7 +197,6 @@ class FountainTask(NTEOneTimeTask, BaseNTETask):
 
         try:
             self.send_key_down("w", after_sleep=0.2)
-            self.send_key("lshift", after_sleep=0.2)
             self.wait_until(
                 find_sign,
                 time_out=self.INTERAC_TIMEOUT,
@@ -235,11 +237,13 @@ class FountainTask(NTEOneTimeTask, BaseNTETask):
             return False
 
         def merged_action(click):
-            self.send_key_down("lalt")
-            time.sleep(0.1)
-            self.click(click, move=True)
-            time.sleep(0.1)
-            self.send_key_up("lalt")
+            try:
+                self.send_key_down("lalt")
+                time.sleep(0.1)
+                self.click(click, move=True)
+                time.sleep(0.1)
+            finally:
+                self.send_key_up("lalt")
 
         def pre_action():
             if box := self.read_fountain_sign_count()[1]:
@@ -312,12 +316,17 @@ class FountainTask(NTEOneTimeTask, BaseNTETask):
         )
 
     def read_fountain_sign_count(self):
-        results = self.wait_ocr(
-            *self.FOUNTAIN_SIGN_COUNT_BOX,
-            match=self.FOUNTAIN_SIGN_COUNT_RE,
-            time_out=3,
-            raise_if_not_found=False,
-        )
+        timer = self.clock.timer(timeout=10)
+        while not timer.expired():
+            if results := self.wait_ocr(
+                *self.FOUNTAIN_SIGN_COUNT_BOX,
+                match=self.FOUNTAIN_SIGN_COUNT_RE,
+                time_out=2,
+                raise_if_not_found=False,
+            ):
+                break
+            else:
+                self.send_key("a")
         if not results:
             self.log_warning("fountain sign OCR raw results: []")
             return -1, None

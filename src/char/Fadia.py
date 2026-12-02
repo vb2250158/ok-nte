@@ -1,4 +1,3 @@
-
 from src.char.BaseChar import BaseChar
 from src.combat.planner import Planner, RoleProfile
 
@@ -11,17 +10,15 @@ class Fadia(BaseChar):
         super().__init__(*args, **kwargs)
 
     def describe_role(self):
-        return RoleProfile(
-            role=Planner.Role.SUB_DPS,
-            field_preference=Planner.FieldPreference.SUB_DPS,
-        )
+        return RoleProfile(role=Planner.Role.SUB_DPS)
 
-    def combat_plan(self, context):
-        ultimate = self.click_ultimate_action()
-        skill = self.click_skill_action()
+    def combat_plan(self):
+        plan = self.plan()
+        self.register_ultimate(plan)
+        self.register_skill(plan)
+        plan.entry = self.perform_entry
+        return plan
 
-        def entry():
-            if not (yield ultimate):
-                yield skill
-
-        return self.plan(ultimate, skill, entry=entry)
+    def perform_entry(self):
+        if not self.click_ultimate():
+            self.click_skill()

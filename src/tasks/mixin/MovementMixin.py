@@ -1,15 +1,19 @@
-import time
 from collections import deque
 
 from ok import BaseTask, Logger
+
+from src.utils import clock
 
 logger = Logger.get_logger(__name__)
 
 LATERAL_DIRECTION_CHANGE_LIMIT = 4
 LATERAL_DIRECTION_CHANGE_WINDOW = 3.0
+TARGET_LOST_TIMEOUT = 1.0
 
 
 class MovementMixin(BaseTask):
+    clock = clock
+
     def walk_to_box(
         self, find_function, time_out=30, end_condition=None, y_offset=0.05, x_threshold=0.07
     ):
@@ -30,6 +34,29 @@ class MovementMixin(BaseTask):
             y_offset=y_offset,
             x_threshold=x_threshold,
         )
+
+    def rotate_and_find(self, find, interrupt, count=4):
+        def sleep(sec):
+            timer = self.clock.timer(timeout=sec)
+            while not timer.expired():
+                if interrupt():
+                    return True
+                self.sleep(0.1)
+
+        if interrupt():
+            return
+        if result := find():
+            return result
+
+        for _ in range(count):
+            self.send_key("a")
+            if sleep(0.3):
+                return
+            self.middle_click()
+            if sleep(1):
+                return
+            if result := find():
+                return result
 
     @staticmethod
     def _resolve_target(result):
@@ -78,13 +105,13 @@ class MovementMixin(BaseTask):
         self, find_function, time_out=30, end_condition=None, y_offset=0.05, x_threshold=0.07
     ):
         last_direction = None
-        start = time.monotonic()
+        timer = self.clock.timer(timeout=time_out)
         ended = False
+        target_lost_timer = None
         centered = False
         lateral_change_times = deque()
-        recovering_target = False
         try:
-            while time.monotonic() - start < time_out:
+            while not timer.expired():
                 self.next_frame()
                 if end_condition:
                     ended = end_condition()
@@ -97,12 +124,21 @@ class MovementMixin(BaseTask):
                         self.send_key_up(last_direction)
                         last_direction = None
                     centered = False
-                    if not recovering_target:
-                        self.log_info("Target lost; stop movement and recenter camera")
+                    lateral_change_times.clear()
+                    if target_lost_timer is None:
+                        target_lost_timer = self.clock.timer(timeout=TARGET_LOST_TIMEOUT)
                         self.middle_click(after_sleep=0.2)
-                        recovering_target = True
-                    continue
-                recovering_target = False
+                    if not target_lost_timer.expired():
+                        continue
+                    target = self._resolve_target(self.rotate_and_find(
+                        find_function, lambda: timer.expired() or bool(end_condition and end_condition())
+                    ))
+                    if end_condition and end_condition():
+                        ended = True
+                        break
+                    if timer.expired() or target is None:
+                        return False
+                target_lost_timer = None
                 next_direction, centered = self._calc_walk_direction(
                     target, last_direction, y_offset, x_threshold, centered
                 )
@@ -110,7 +146,7 @@ class MovementMixin(BaseTask):
                     if self._has_frequent_lateral_direction(
                         next_direction,
                         lateral_change_times,
-                        time.monotonic(),
+                        self.clock.now(),
                     ):
                         logger.info(
                             "Detected rapid lateral direction changes; "

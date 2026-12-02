@@ -1,11 +1,18 @@
 import re
+import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from ok import CannotFindException
+from ok import Box, CannotFindException
 
 from src.Labels import Labels
 from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
+from src.utils import game_filters as gf
+from src.utils.i18n_format import register_i18n_format
+
+if TYPE_CHECKING:
+    from src.utils.game_templates import GameTemplateSet
 
 
 @dataclass(frozen=True)
@@ -18,24 +25,44 @@ class BaseStaminaTask(NTEOneTimeTask, BaseNTETask):
     CONF_STAMINA_TARGET = "目标消耗体力"
     DAILY_STAMINA_REQUIREMENT = 180
     DAILY_ACTIVITY_REQUIREMENT = 100
+    DESC_STAMINA_TARGET_FMT = (
+        "按今日累计消耗计算, 扣除已消耗体力; 每份奖励{cost}体力, 剩余目标向上取整。\n"
+        "今日已消耗180体力或活跃度达100时跳过; 体力不足时仅刷可领取的次数。"
+    )
 
     def open_activity_panel(self) -> bool:
+        return bool(self.open_f1_activity())
+
+    def open_f1_activity(self):
+        from src.utils import image_utils as iu
+
         def action():
             self.openF1panel()
-            self.operate_click(*self.pos.panels.f1.activity)
-            self.sleep(0.5)
+
+            feature = self.get_feature_by_name(Labels.f1_activity).mat
+            timer = self.clock.timer(timeout=5)
+            invert = False
+            while not timer.expired():
+                template = iu.binarize_bgr_by_brightness(feature, threshold=20, invert=invert)
+                if entry := self.find_one(
+                    Labels.f1_activity,
+                    template=template,
+                    box=self.pos.panels.f1.entry_area.to_box(),
+                ):
+                    break
+                invert = not invert
+            else:
+                return False
+
+            self.operate_click(entry)
             return self.wait_panel(Labels.f1_activity_panel)
 
-        self.log_info("开启活跃度面板")
-        result = self.retry_on_action(action, self.ensure_main)
-        if not result:
-            self.log_error("无法找到活跃度面板")
-            return False
-        return True
+        return self.retry_on_action(
+            action=action, reset_action=self.ensure_main, raise_if_failed=True
+        )
 
     def read_daily_activity(self) -> DailyActivity:
-        if not self.open_activity_panel():
-            raise CannotFindException("无法打开活跃度面板")
+        self.open_f1_activity()
 
         activity_re = re.compile(r"(\d+)")
         mission_re = re.compile(r"^(\d+)\s*/\s*180$")
@@ -43,10 +70,13 @@ class BaseStaminaTask(NTEOneTimeTask, BaseNTETask):
         daily_activity = None
         mission_box = self.box_of_screen(0.184, 0.652, 0.781, 0.710, name="mission", hcenter=True)
         activity_box = self.box_of_screen(0.184, 0.188, 0.256, 0.255, name="activity", hcenter=True)
-
-        activity = self.ocr(box=activity_box, match=activity_re)
+        activity = self.ocr(
+            box=activity_box, match=activity_re, frame_processor=gf.isolate_dialog_to_black
+        )
         for attempt in range(2):
-            mission = self.ocr(box=mission_box, match=mission_re)
+            mission = self.ocr(
+                box=mission_box, match=mission_re, frame_processor=gf.isolate_dialog_to_black
+            )
             match = next(
                 (match for box in mission or () if (match := mission_re.search(box.name.strip()))),
                 None,
@@ -68,13 +98,60 @@ class BaseStaminaTask(NTEOneTimeTask, BaseNTETask):
                 daily_activity = int(match.group(1))
                 self.log_info(f"ocr found daily activity {daily_activity}")
 
+        if used_stamina is None:
+            self.log_info("未识别到今日已消耗体力, 按0计算")
+            used_stamina = 0
+
         self.info_set("used stamina", used_stamina)
         self.info_set("daily activity", daily_activity)
         return DailyActivity(used_stamina, daily_activity)
 
+    def find_stamina_icon(self):
+        return self.find_one(Labels.stamina_icon, horizontal_variance=0.1)
+
+    def open_anomaly_entrance(self, direction="w") -> None:
+        """Open the nearby challenge panel, raising if it cannot be confirmed."""
+
+        def merged_action(interac):
+            try:
+                self.send_key_down("lalt")
+                time.sleep(0.1)
+                self.click(interac, move=True)
+                time.sleep(0.1)
+            finally:
+                self.send_key_up("lalt")
+
+        def click_interac():
+            if interacs := self.find_interac():
+                interac = min(interacs, key=lambda x: x.y)
+                self.operate(lambda: merged_action(interac), block=True)
+                self.sleep(1)
+
+        if self.find_stamina_icon():
+            return
+
+        self.walk_until_interac(direction=direction, raise_if_not_found=True)
+        self.sleep(1)
+        self.wait_until(
+            lambda: not self.find_interac(),
+            post_action=click_interac,
+            time_out=10,
+            settle_time=0.5,
+            raise_if_not_found=True,
+        )
+        self.wait_until(
+            self.find_stamina_icon,
+            settle_time=0.5,
+            time_out=10,
+            raise_if_not_found=True,
+        )
+
     @classmethod
-    def setup_daily_stamina_config(cls, instance: "BaseNTETask"):
+    def setup_daily_stamina_config(cls, instance: "BaseNTETask", *, reward_cost: int):
         instance.default_config[cls.CONF_STAMINA_TARGET] = cls.DAILY_STAMINA_REQUIREMENT
+        instance.config_description[cls.CONF_STAMINA_TARGET] = cls.DESC_STAMINA_TARGET_FMT.format(
+            cost=reward_cost
+        )
 
     @classmethod
     def daily_activity_complete(cls, activity: DailyActivity) -> bool:
@@ -99,9 +176,6 @@ class BaseStaminaTask(NTEOneTimeTask, BaseNTETask):
         assert activity.used_stamina is not None
         return max(0, target - activity.used_stamina)
 
-    def check_activity(self) -> bool:
-        return self.daily_activity_complete(self.read_daily_activity())
-
     def resolve_stamina_target(self) -> int | None:
         """Return the remaining daily target, or None for reward-count mode."""
         if self.CONF_STAMINA_TARGET not in self.config:
@@ -109,9 +183,52 @@ class BaseStaminaTask(NTEOneTimeTask, BaseNTETask):
         target = self.config.get(self.CONF_STAMINA_TARGET)
         must_use = 0
         if target > 0:
-            activity = self.read_daily_activity()
-            must_use = self.calculate_remaining_stamina(activity, target)
+            for attempt in range(1, 4):
+                activity = self.read_daily_activity()
+                try:
+                    must_use = self.calculate_remaining_stamina(activity, target)
+                except ValueError:
+                    if attempt == 3:
+                        raise
+                else:
+                    break
         self.info_set("must use stamina", must_use)
         if must_use == 0:
             self.log_info("体力消耗目标或每日活跃度已达标, 跳过每日体力任务")
         return must_use
+
+    def find_domain_target(
+        self,
+        templates: "GameTemplateSet",
+        target: str,
+        *,
+        label: str = "目标",
+    ) -> Box:
+        """Match before scrolling and check the last view too using task-specific list settings."""
+        prepared = templates.get_template(target, self.height)
+        if prepared is None:
+            raise ValueError(f"无法读取{label}素材: {target}")
+        template, mask = prepared
+        mask_function = (lambda _: mask) if mask is not None else None
+        box = self.get_target_list_box()
+        if template.shape[1] > box.width or template.shape[0] > box.height:
+            raise ValueError(f"{label}素材大于列表搜索区域, 请检查尺寸适配: {target}")
+        self.reset_target_list(box)
+        end_reached = False
+        for step in range(self.MAX_LIST_SCROLLS + 1):
+            match = self.find_one(
+                target,
+                template=template,
+                box=box,
+                threshold=self.MATCH_THRESHOLD,
+                mask_function=mask_function,
+            )
+            if match is not None:
+                return match
+            if end_reached or step == self.MAX_LIST_SCROLLS:
+                break
+            end_reached = self.scroll_target_list(box, -self.SCROLL_STEP)
+        raise CannotFindException(f"{label}列表中未找到目标: {target}")
+
+
+register_i18n_format(BaseStaminaTask.DESC_STAMINA_TARGET_FMT)

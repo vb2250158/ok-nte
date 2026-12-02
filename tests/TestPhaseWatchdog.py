@@ -405,12 +405,9 @@ class TestCombatOnceWatchdog(unittest.TestCase):
         char.is_dead = False
         task.get_current_char.return_value = char
 
-        with patch("src.combat.BaseCombatTask.time") as tmod:
-            tmod.time.side_effect = fake_time
-            # PhaseWatchdog uses time.time from phase_watchdog module
-            with patch("src.utils.phase_watchdog.time") as ptime:
-                ptime.time.side_effect = fake_time
-                status = task.combat_once(max_combat_time=1200, wait_combat_time=1)
+        with patch("src.utils.clock._read_monotonic", side_effect=fake_time), patch("src.utils.phase_watchdog.time") as ptime:
+            ptime.time.side_effect = fake_time
+            status = task.combat_once(max_combat_time=1200, wait_combat_time=1)
         # Should exit via NotInCombatException path, not hang
         self.assertIn(status, list(TeamSurvivalStatus))
         task.combat_end.assert_called()

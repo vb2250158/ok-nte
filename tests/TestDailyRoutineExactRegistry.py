@@ -30,9 +30,9 @@ class TestDailyRoutineExactRegistry(unittest.TestCase):
         self.routine._executor=self.executor
         self.routine.routine_task_configs={}
 
-    def test_actual_sdk_lookup_reproduces_subclass_shadowing(self):
-        self.assertIs(self.executor.get_task_by_class(AnomalyHunter),self.continuation)
-        self.assertIs(self.routine.get_task_by_class(AnomalyHunter),self.continuation)
+    def test_sdk_and_routine_both_select_registered_exact_class(self):
+        self.assertIs(self.executor.get_task_by_class(AnomalyHunter),self.hunter)
+        self.assertIs(self.routine.task_for_id("daily_anomaly_hunter"),self.hunter)
 
     def test_routine_selects_exact_hunter_with_subclass_registered_first(self):
         self.assertIs(self.routine.task_for_id('daily_anomaly_hunter'),self.hunter)
@@ -80,7 +80,7 @@ class TestDailyRoutineExactRegistry(unittest.TestCase):
     def test_wrong_class_contract_fails_before_any_native_effect(self):
         # This is the actual v4 failure path: daily hunter schema has no
         # continuation reservation, identity or original-day contract.
-        task=self.executor.get_task_by_class(AnomalyHunter)
+        task=self.continuation
         schema=self.routine.daily_task_schema('daily_anomaly_hunter',task)
         task.config=schema.default_config
         task.log_error=Mock()

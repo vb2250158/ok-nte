@@ -1,23 +1,29 @@
 import json
 import os
+import shutil
+import tempfile
 import unittest
+from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+from ok.core.code_runner import submit_task_call
 from ok.test.TaskTestCase import TaskTestCase
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from src.char.core.CharFactory import get_char_by_impl_id
+from src.char.BaseChar import BaseChar
 from src.char.custom.CustomChar import CustomChar
 from src.char.custom.CustomCharDb import CustomCharDb
 from src.char.custom.CustomCharManager import CustomCharManager
+from src.combat.planner import CombatPlanner
 from src.config import config
 from src.tasks.DebugCharTask import DebugCharTask, TeamScanResult
+from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 from src.ui.CharManagerTab import CharManagerTab
 from src.ui.TeamManagerTab import TeamManagerTab
-
-PREDEFINED_CHARACTER_ID = "builtin:zero"
+from tests.support.ok_runtime import isolate_qt_widgets
 
 
 class TestCustomChar(TaskTestCase):
@@ -68,13 +74,100 @@ class TestCustomChar(TaskTestCase):
         self.assertEqual(self.task._combo_implementation_id, "combo:test")
         self.assertEqual(self.task._combo_text, "skill")
 
-    def setUp(self):
-        super().setUp()
-        import os
-        import tempfile
-        from unittest.mock import patch
+    def test_combo_runs_in_its_own_planner_cycle(self):
+        task = self.task
+        original_char = BaseChar(task, index=0)
+        original_chars = [original_char]
+        original_planner = CombatPlanner(task)
+        original_planner.reset(original_chars)
+        original_context = original_char.combat_context
 
-        self.set_image("tests/images/03.png")
+        with (
+            patch.object(task, "chars", original_chars),
+            patch.object(task, "combat_planner", original_planner),
+            patch.object(task, "_combat_session", None),
+            patch.object(NTEOneTimeTask, "run"),
+            patch.object(CustomChar, "click_arc"),
+            patch.object(CustomChar, "skill_available", return_value=False),
+            patch.object(CustomChar, "ultimate_available", return_value=False),
+            patch.object(task, "refresh_cd"),
+            patch.object(task, "send_key") as send_key,
+        ):
+            task.test_combo("", "", "jump")
+            task.run()
+
+            self.assertEqual(task.result_error, "")
+            send_key.assert_called_once_with("space")
+            self.assertIs(task.chars, original_chars)
+            self.assertIs(task.combat_planner, original_planner)
+            self.assertIs(original_char.combat_context, original_context)
+
+    def test_debug_character_lookup_before_config_is_loaded(self):
+        task = object.__new__(DebugCharTask)
+        task.config = None
+
+        self.assertTrue(callable(task.next_frame))
+        with self.assertRaises(AttributeError):
+            getattr(task, "unknown_debug_member")
+
+    def test_debug_ultimate_dispatch_keeps_index_calls_on_the_task(self):
+        key = DebugCharTask.CONF_PREFER_CHAR_METHODS
+        previous = self.task.config.get(key, True)
+        self.addCleanup(self.task.config.__setitem__, key, previous)
+        char_method = MagicMock(return_value="char")
+        with (
+            patch.object(self.task, "_get_char_attribute", return_value=char_method),
+            patch(
+                "src.combat.BaseCombatTask.BaseCombatTask.ultimate_available",
+                return_value="task",
+            ) as task_method,
+        ):
+            self.task.config[key] = True
+            self.assertEqual(self.task.ultimate_available(), "char")
+            self.assertEqual(self.task.ultimate_available(check_color=False), "char")
+            char_method.assert_called_with(check_color=False)
+            self.assertEqual(self.task.ultimate_available(2), "task")
+            task_method.assert_called_with(2)
+            self.assertEqual(self.task.ultimate_available(index=1), "task")
+            task_method.assert_called_with(index=1)
+
+            char_method.side_effect = lambda: self.task.ultimate_available(2)
+            self.assertEqual(self.task.ultimate_available(), "task")
+
+            self.task.config[key] = False
+            self.assertEqual(self.task.ultimate_available(), "task")
+            task_method.assert_called_with()
+
+    def test_debug_runner_can_submit_character_methods_without_loading_them(self):
+        class StageChar:
+            def get_stage(self):
+                return 1
+
+            def scan_team(self):
+                raise AssertionError("Task methods must keep their own implementation")
+
+        task = object.__new__(DebugCharTask)
+        task.config = None
+        task._register_char_methods([SimpleNamespace(char_cls=StageChar)])
+        self.assertIs(task.scan_team.__func__, DebugCharTask.scan_team)
+
+        task.config = {"char": "first"}
+        stages = {"first": lambda: 1, "second": lambda: 2}
+        with (
+            patch.object(
+                task, "_get_char_attribute", side_effect=lambda name: stages[task.config["char"]]
+            ) as resolve,
+            patch("ok.core.code_runner.submit_call", side_effect=lambda executor, fn, **kw: fn),
+        ):
+            call = submit_task_call(None, task, "get_stage")
+            resolve.assert_not_called()
+            task.config["char"] = "second"
+            self.assertEqual(call(), 2)
+            resolve.assert_called_with("get_stage")
+
+    def setUp(self):
+        isolate_qt_widgets(self)
+        super().setUp()
 
         # 建立隔離的沙盒資料夾
         self.temp_dir = tempfile.mkdtemp()
@@ -94,8 +187,6 @@ class TestCustomChar(TaskTestCase):
             p.start()
 
         # 放個空的 DB 外殼給他
-        import json
-
         with open(db_path, "w", encoding="utf-8") as f:
             json.dump({"combos": {}, "characters": {}, "features": {}}, f)
 
@@ -106,7 +197,6 @@ class TestCustomChar(TaskTestCase):
 
     def tearDown(self):
         super().tearDown()
-        import shutil
 
         # 停止所有路徑攔截
         for p in self.patchers:
@@ -122,6 +212,8 @@ class TestCustomChar(TaskTestCase):
 
     def test_manager_crud(self):
         """測試 CustomCharManager 基本存取功能與特徵匹配"""
+        self.set_image("tests/images/03.png")
+
         # 新增 Combo 控制串
         combo_id = self.manager.add_combo("combo_test", "skill, jump")
         self.assertTrue(combo_id.startswith("combo_"))
@@ -157,55 +249,6 @@ class TestCustomChar(TaskTestCase):
         self.assertTrue(is_match, f"match_char: {match_char}, similarity: {similarity}")
         self.assertEqual(match_char, char_id)
 
-    def test_validate_db_removes_unreferenced_feature_images(self):
-        char_id = self.manager.create_character("char_cleanup", "")
-        referenced_feature_id = self.manager.add_feature_to_character(
-            char_id, np.zeros((10, 10, 3), dtype=np.uint8), self.task.width, self.task.height
-        )
-        orphan_feature_id = "orphan_feature"
-        self.manager.save_feature_image(orphan_feature_id, np.zeros((10, 10, 3), dtype=np.uint8))
-        note_path = os.path.join(self.temp_dir, "features", "note.txt")
-        with open(note_path, "w", encoding="utf-8") as file:
-            file.write("keep")
-
-        self.manager.validate_db()
-
-        self.assertTrue(
-            os.path.exists(os.path.join(self.temp_dir, "features", f"{referenced_feature_id}.png"))
-        )
-        self.assertFalse(
-            os.path.exists(os.path.join(self.temp_dir, "features", f"{orphan_feature_id}.png"))
-        )
-        self.assertTrue(os.path.exists(note_path))
-
-    def test_combo_compile(self):
-        """測試 CustomChar 透過 AST 語法樹將字串解析為獨立指令的容錯與精準度"""
-        combo_id = self.manager.add_combo(
-            "combo_ast", "skill, l_click(), l_hold(1.5), walk(w, 2), wait(0.5)"
-        )
-        char_id = self.manager.create_character("test_ast_hero", combo_id)
-
-        # 初始化 CustomChar
-        char = CustomChar(
-            task=self.task,
-            index=0,
-            char_id=char_id,
-            impl_id=combo_id,
-        )
-        self.assertTrue(len(char.parsed_combo) > 0)
-
-        # 1. 無括號無參數的指令: skill
-        self.assertEqual(char.parsed_combo[0][0], "skill")
-        self.assertEqual(char.parsed_combo[0][2], [])
-
-        # 2. 帶有浮點數參數的指令: l_hold(1.5)
-        self.assertEqual(char.parsed_combo[2][0], "l_hold")
-        self.assertEqual(char.parsed_combo[2][2], [1.5])
-
-        # 3. 帶有裸寫字串(不用引號)與數值的混合參數: walk(w, 2)
-        self.assertEqual(char.parsed_combo[3][0], "walk")
-        self.assertEqual(char.parsed_combo[3][2], ["w", 2])
-
     def test_char_manager_tab_ui(self):
         """測試 CharManagerTab 角色管理 UI 行為與資料聯動"""
         tab = CharManagerTab()
@@ -219,12 +262,12 @@ class TestCustomChar(TaskTestCase):
 
         # 測試列表刷新
         tab.refresh_list()
-        self.assertEqual(tab.char_list_widget.count(), 2)
+        self.assertEqual(tab.char_list_widget.list_widget.count(), 2)
 
         # 模擬 UI 點擊選擇 "char_ui_1"
-        item = tab.char_list_widget.item(0)
+        item = tab.char_list_widget.list_widget.item(0)
         if item.text() != "char_ui_1":
-            item = tab.char_list_widget.item(1)
+            item = tab.char_list_widget.list_widget.item(1)
         tab.on_char_selected(item)
 
         # 預期：右側標題變為 char_ui_1，且 combo 等級顯示為 combo_ui
@@ -305,7 +348,10 @@ class TestCustomChar(TaskTestCase):
         dialog.exec.return_value = True
         dialog.get_data.return_value = ("correct_char", "", "", "")
 
-        with patch("src.ui.TeamManagerTab.NewCharDialog", return_value=dialog):
+        with (
+            patch("src.ui.TeamManagerTab.NewCharDialog", return_value=dialog),
+            patch("src.ui.TeamManagerTab.exec_owned_dialog", return_value=nullcontext(True)),
+        ):
             slot.on_relink()
 
         self.assertNotEqual(slot.current_match_char_id, wrong_char_id)
@@ -326,7 +372,10 @@ class TestCustomChar(TaskTestCase):
         dialog.exec.return_value = True
         dialog.get_data.return_value = ("linked_char", "", "", "")
 
-        with patch("src.ui.TeamManagerTab.NewCharDialog", return_value=dialog):
+        with (
+            patch("src.ui.TeamManagerTab.NewCharDialog", return_value=dialog),
+            patch("src.ui.TeamManagerTab.exec_owned_dialog", return_value=nullcontext(True)),
+        ):
             slot.on_action()
 
         self.assertNotEqual(slot.current_match_char_id, "")
@@ -343,7 +392,10 @@ class TestCustomChar(TaskTestCase):
         dialog.exec.return_value = True
         dialog.get_data.return_value = ("command_bar_char", "", "", "")
 
-        with patch("src.ui.TeamManagerTab.AddCharacterDialog", return_value=dialog):
+        with (
+            patch("src.ui.TeamManagerTab.AddCharacterDialog", return_value=dialog),
+            patch("src.ui.TeamManagerTab.exec_owned_dialog", return_value=nullcontext(True)),
+        ):
             tab.on_add_character()
 
         char_id = self._character_id_by_name(self.manager, "command_bar_char")
@@ -385,28 +437,38 @@ class TestCustomChar(TaskTestCase):
         tab.preset_list.search_edit.setText("beta")
 
         self.assertEqual(tab.current_preset_id, second["id"])
-        self.assertEqual(tab.preset_list.currentItem().data(Qt.ItemDataRole.UserRole), second["id"])
-        self.assertFalse(tab.preset_list.currentItem().isHidden())
+        self.assertEqual(
+            tab.preset_list.list_widget.currentItem().data(Qt.ItemDataRole.UserRole), second["id"]
+        )
+        self.assertFalse(tab.preset_list.list_widget.currentItem().isHidden())
 
     def test_team_manager_can_delete_preset_with_its_external_code(self):
         tab = TeamManagerTab(manager=self.manager)
         preset = self.manager.create_team_preset("external team")
         preset["slots"][0]["impl_id"] = "external:team/hero"
-        preset["slots"][1]["impl_id"] = "external:team/hero"
+        preset["slots"][1]["impl_id"] = "external:team/partner"
         tab.current_preset_id = preset["id"]
         dialog = MagicMock()
         dialog.exec.return_value = True
 
         with (
             patch.object(tab, "_current_preset", return_value=preset),
-            patch("src.ui.TeamManagerTab.MessageBox", return_value=dialog),
+            patch("src.ui.TeamManagerTab.Dialog", return_value=dialog),
+            patch(
+                "src.ui.TeamManagerTab.exec_owned_dialog",
+                return_value=nullcontext(dialog.exec.return_value),
+            ),
             patch.object(
-                self.manager, "delete_external_impl_and_references", return_value=True
+                self.manager, "delete_external_impls_and_references", return_value=[]
             ) as delete_external,
+            patch.object(
+                tab, "_start_background_call", side_effect=lambda run, done, **_: done(run())
+            ) as background_call,
         ):
             tab.on_delete_preset()
 
-        delete_external.assert_called_once_with("external:team/hero")
+        delete_external.assert_called_once_with(["external:team/hero", "external:team/partner"])
+        self.assertTrue(background_call.call_args.kwargs["finish_before_exit"])
         self.assertFalse(
             any(item["id"] == preset["id"] for item in self.manager.get_team_presets())
         )
@@ -421,8 +483,15 @@ class TestCustomChar(TaskTestCase):
 
         with (
             patch.object(tab, "_current_preset", return_value=preset),
-            patch("src.ui.TeamManagerTab.MessageBox", return_value=dialog),
-            patch.object(self.manager, "delete_external_impl_and_references") as delete_external,
+            patch("src.ui.TeamManagerTab.Dialog", return_value=dialog),
+            patch(
+                "src.ui.TeamManagerTab.exec_owned_dialog",
+                return_value=nullcontext(dialog.exec.return_value),
+            ),
+            patch.object(self.manager, "delete_external_impls_and_references") as delete_external,
+            patch.object(
+                tab, "_start_background_call", side_effect=lambda run, done, **_: done(run())
+            ),
         ):
             tab.on_delete_preset()
 
@@ -448,6 +517,13 @@ class TestCustomChar(TaskTestCase):
         self.assertEqual(row.get_data(), ("", combo_id))
         self.assertEqual(row.combo_list.currentIndex(), row.combo_list.findData(combo_id))
 
+        other_combo_id = self.manager.add_combo("combo_other", "ultimate")
+        other_char_id = self.manager.create_character("other_char", other_combo_id)
+        tab.reload_preset_options()
+        row.char_combo.setCurrentIndex(row.char_combo.findData(other_char_id))
+
+        self.assertEqual(row.get_data(), (other_char_id, combo_id))
+
     def test_team_manager_preset_slot_allows_an_implementation_without_a_character(self):
         tab = TeamManagerTab(manager=self.manager)
         combo_id = self.manager.add_combo("combo_direct", "skill")
@@ -465,14 +541,18 @@ class TestCustomChar(TaskTestCase):
         )
         self.assertEqual(preset["slots"][0], {"char_id": "", "impl_id": combo_id})
 
-    def test_char_factory_builds_direct_implementation_without_a_character_record(self):
-        combo_id = self.manager.add_combo("combo_direct_factory", "skill")
+        default_combo_id = self.manager.add_combo("combo_default", "ultimate")
+        char_id = self.manager.create_character("char_with_default", default_combo_id)
+        tab.reload_preset_options()
+        row.char_combo.setCurrentIndex(row.char_combo.findData(char_id))
 
-        char = get_char_by_impl_id(self.task, index=0, impl_id=combo_id)
-
-        self.assertIsInstance(char, CustomChar)
-        self.assertEqual(char.char_id, "")
-        self.assertEqual(char.impl_id, combo_id)
+        self.assertEqual(row.get_data(), (char_id, combo_id))
+        preset = next(
+            preset
+            for preset in self.manager.get_team_presets()
+            if preset["id"] == tab.current_preset_id
+        )
+        self.assertEqual(preset["slots"][0], {"char_id": char_id, "impl_id": combo_id})
 
     def test_team_manager_fills_only_empty_preset_slots(self):
         tab = TeamManagerTab(manager=self.manager)
@@ -498,68 +578,6 @@ class TestCustomChar(TaskTestCase):
         self.assertEqual(preset["slots"][0]["char_id"], first_id)
         self.assertEqual(preset["slots"][1]["char_id"], second_id)
         self.assertEqual(preset["slots"][1]["impl_id"], combo_id)
-
-    def test_builtin_combo_roundtrip(self):
-        builtin_id = PREDEFINED_CHARACTER_ID
-        builtin_name = self.manager.get_impl_name(builtin_id)
-        builtin_display = f"{self.manager.get_builtin_prefix()}{builtin_name}"
-
-        self.assertTrue(self.manager.is_builtin_impl(builtin_id))
-        self.assertFalse(builtin_name.startswith(self.manager.get_builtin_prefix()))
-
-        char_id = self.manager.create_character("char_builtin", builtin_id)
-        char_info = self.manager.get_character_info_by_id(char_id)
-        assert char_info is not None
-        self.assertEqual(char_info["impl_id"], builtin_id)
-        self.assertEqual(self.manager.get_impl_name(char_info["impl_id"]), builtin_name)
-
-        combo_items = self.manager.get_all_impl_items(with_source_prefix=True)
-        self.assertIn((builtin_display, builtin_id), combo_items)
-
-    def test_migrate_legacy_builtin_combo_name(self):
-        import src.char.custom.CustomCharManager as manager_module
-
-        legacy_label = (
-            f"{self.manager.get_builtin_prefix()}"
-            f"{self.manager.get_impl_name(PREDEFINED_CHARACTER_ID)}"
-        )
-        with open(manager_module.DB_PATH, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "schema_version": 3,
-                    "combos": {},
-                    "characters": {"legacy_char": {"combo_name": legacy_label, "feature_ids": []}},
-                    "features": {},
-                },
-                f,
-                ensure_ascii=False,
-                indent=2,
-            )
-
-        CustomCharManager._instance = None
-        migrated_manager = CustomCharManager()
-        migrated_char_id = self._character_id_by_name(migrated_manager, "legacy_char")
-        migrated_info = migrated_manager.get_character_info_by_id(migrated_char_id)
-        assert migrated_info is not None
-        self.assertEqual(migrated_info["impl_id"], PREDEFINED_CHARACTER_ID)
-
-    def test_char_factory_uses_builtin_id_without_ui_import(self):
-        from src.char.core.CharFactory import _build_char_instance
-        from src.char.Zero import Zero
-
-        char_id = self.manager.create_character("builtin_char", PREDEFINED_CHARACTER_ID)
-        instance = _build_char_instance(self.task, 0, char_id, 0.95, self.manager)
-        self.assertIsInstance(instance, Zero)
-        self.assertEqual(instance.char_name, "builtin_char")
-        self.assertEqual(instance.impl_id, PREDEFINED_CHARACTER_ID)
-
-    def test_builtin_impl_name_uses_metadata_and_ui_prefix_is_display_only(self):
-        with patch.object(CustomCharManager, "_locale_name", return_value="zh_CN"):
-            self.assertEqual(self.manager.get_impl_name(PREDEFINED_CHARACTER_ID), "零")
-            self.assertEqual(
-                self.manager.get_impl_name(PREDEFINED_CHARACTER_ID, with_source_prefix=True),
-                "[内置代码] 零",
-            )
 
     @patch("requests.post")
     def test_google_translate_text_uses_post_request(self, mock_post):

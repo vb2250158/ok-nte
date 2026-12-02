@@ -1,9 +1,9 @@
-from ok import TaskDisabledException
+from ok import CannotFindException, TaskDisabledException, WaitFailedException
 
 from src.combat.BaseCombatTask import BaseCombatTask
-from src.Labels import Labels
 from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.BaseStaminaTask import BaseStaminaTask
+from src.ui.icons import task_icon
 from src.utils.i18n_format import register_i18n_format
 
 
@@ -84,13 +84,18 @@ class AnomalyTask(BaseStaminaTask, BaseCombatTask):
 
     # --- 任务消耗体力 ---
     TASK_COST = 40
+    MAX_ENTRY_ATTEMPTS = 4
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = self.TASK_NAME
         self.description = "自动进行异象界域任务"
+        self.icon = task_icon("anomaly")
+        self.group_name = "体力本"
+        self.group_icon = task_icon("stam")
         self.setup_config(self)
 
+    # ruff: disable[E501]
     @classmethod
     def setup_config(cls, instance: "BaseNTETask", daily=False):
         """
@@ -98,7 +103,7 @@ class AnomalyTask(BaseStaminaTask, BaseCombatTask):
         """
         config_updates = {}
         if daily:
-            cls.setup_daily_stamina_config(instance)
+            cls.setup_daily_stamina_config(instance, reward_cost=cls.TASK_COST)
         config_updates.update(
             {
                 cls.CONF_TASK_TYPE: cls.TASK_EXP_COIN,
@@ -163,11 +168,31 @@ class AnomalyTask(BaseStaminaTask, BaseCombatTask):
                 cls.CONF_ABILITY_ID: cls.DESC_ID_RANGE_FMT.format(*cls.ABILITY_ID_RANGE),
                 cls.CONF_ARC_ID: cls.DESC_ID_RANGE_FMT.format(*cls.ARC_ID_RANGE),
                 cls.CONF_CONSOLE_ID: cls.DESC_ID_RANGE_FMT.format(*cls.CONSOLE_ID_RANGE),
-                cls.CONF_CYCLEB_TASK_MODE: "任务完成后自动切换至下一个项目",
             }
         )
+        if daily:
+            instance.config_description.update(
+                {
+                    cls.CONF_TASK_TYPE: (
+                        "本次仅刷所选类型及其目标; 成功结束后才按循环模式更新下次目标。"
+                    ),
+                    cls.CONF_CYCLEB_TASK_MODE: (
+                        "每次日常仅刷当前目标, 本次不在多个目标间分配体力。\n"
+                        "停用: 下次仍刷当前目标。\n"
+                        "自动循环序号/目标: 成功结束后切到同类型的下一个序号或奖励目标, 末项后回到首项。\n"
+                        "自定义循环: 成功结束后按下方序列更新下次目标; 失败或跳过时不切换。"
+                    ),
+                    cls.CONF_CUSTOM_CYCLE: (
+                        "按列表顺序轮换, 末项后回到首项; 每次日常只刷一个目标, 下次运行才刷下一个。\n"
+                        "数字是副本序号, 不是次数; 例如「异能升级材料: 1」表示该类型的第1项。\n"
+                        "首次仍刷上方当前目标; 若其不在序列中, 成功后将下次目标设为序列首项; 空序列不切换。"
+                    ),
+                }
+            )
         if not daily:
             instance.add_claim_reward_count_config()
+
+    # ruff: enable[E501]
 
     def run(self):
         super().run()
@@ -177,6 +202,8 @@ class AnomalyTask(BaseStaminaTask, BaseCombatTask):
             pass
         except Exception as e:
             self.log_error("AnomalyTask Error", e)
+        finally:
+            self.exit_anomaly()
 
     def do_run(self) -> bool | None:
         task_type = self.config.get(self.CONF_TASK_TYPE)
@@ -191,17 +218,65 @@ class AnomalyTask(BaseStaminaTask, BaseCombatTask):
 
         self.log_info(f"开始任务: {task_type}, 目标索引: {idx + 1}")
 
-        # 共同操作 1
-        self.ensure_main()
-        stamina_target = self.resolve_stamina_target()
+        entered = self.enter_anomaly(idx)
+        if entered is not True:
+            return entered
+
+        double_count = self.info_get("双倍次数")
+        single_count = self.info_get("单倍次数")
+        total_count = double_count + single_count
+        completed_count = 0
+        while completed_count < total_count:
+            double = completed_count < double_count
+            self.wait_until(self.find_exit, time_out=30)
+            self.wait_in_team()
+            self.sleep(1)
+            if not self.do_combat_and_claim(double):
+                self.log_warning("本次未成功领取奖励, 退出副本后重试当前目标")
+                self.exit_anomaly()
+                if self.enter_anomaly(idx, retry=True) is not True:
+                    return False
+                continue
+            completed_count += 1
+            self.sleep(2)
+            if completed_count < total_count:
+                self.wait_click_confirm(range=(0.6469, 0.8174, 0.7027, 0.9097))
+        self.wait_click_confirm(range=(0.4074, 0.8174, 0.4578, 0.9056))
+        self.log_info("任务执行完毕")
+        return True
+
+    def enter_anomaly(self, idx: int, retry: bool = False) -> bool | None:
+        """Try nearby re-entry first when requested, then retry the full entry flow."""
+        if retry:
+            try:
+                self.enter_anomaly_from_interac(idx, retry=True)
+                return True
+            except (CannotFindException, WaitFailedException):
+                self.log_warning("简易进入失败, 重新执行完整进入流程")
+
+        for attempt in range(1, self.MAX_ENTRY_ATTEMPTS + 1):
+            try:
+                return self.enter_anomaly_full(idx)
+            except (CannotFindException, WaitFailedException) as e:
+                self.log_warning(f"完整进入流程失败 ({attempt}/{self.MAX_ENTRY_ATTEMPTS}): {e}")
+        self.log_warning("多次尝试后仍无法进入副本, 退出任务", notify=True)
+        return False
+
+    def enter_anomaly_full(self, idx: int) -> bool | None:
+        """Navigate from the main screen, retaining this run's stamina and reward plan."""
+        self.ensure_main(check_exit=True)
+        stamina_target = self.info_get("must use stamina")
+        if stamina_target is None:
+            stamina_target = self.resolve_stamina_target()
         if stamina_target == 0:
             return None
 
-        self.open_f1_domain_page()
+        self.open_f1_domain()
 
         self.sleep(0.5)
 
         # 不同操作 1: 选择任务类型
+        task_type = self.config.get(self.CONF_TASK_TYPE)
         self.log_info(f"切换至任务页签: {task_type}")
         if task_type == self.TASK_EXP_COIN:
             self.operate_click(*self.pos.panels.f1.domain.exp)
@@ -214,72 +289,50 @@ class AnomalyTask(BaseStaminaTask, BaseCombatTask):
 
         self.sleep(0.5)
 
-        stamina = self.get_stamina()
+        stamina = self.info_get("当前体力")
+        if stamina is None:
+            stamina = self.get_stamina()
+        if stamina < 0:
+            raise CannotFindException("无法识别当前体力")
 
         if stamina < self.TASK_COST:
-            self.log_warning("体力不足，退出任务", notify=True)
+            self.log_warning("体力不足, 退出任务", notify=True)
             return False
+
+        if self.info_get("双倍次数") is None:
+            stamina_units = stamina // self.TASK_COST
+            if stamina_target is not None:
+                target_units = (stamina_target + self.TASK_COST - 1) // self.TASK_COST
+                stamina_units = min(stamina_units, target_units)
+                self.info_set("体力消耗目标", stamina_target)
+            reward_count = self.config.get(self.CONF_CLAIM_REWARD_COUNT, 0)
+            if reward_count > 0:
+                stamina_units = min(stamina_units, reward_count)
+            double_count, single_count = divmod(stamina_units, 2)
+            self.info_set("双倍次数", double_count)
+            self.info_set("单倍次数", single_count)
+            self.log_info(f"双倍次数: {double_count}, 单倍次数: {single_count}")
 
         # 共同操作 2
         self.log_info("正在传送至目标地点")
         btns = self.wait_until(
-            lambda: self.find_confirms(self.box_of_screen(0.925, 0.190, 0.982, 0.760)), time_out=10
+            lambda: self.find_confirms(self.box_of_screen(0.925, 0.190, 0.982, 0.760)),
+            time_out=10,
+            raise_if_not_found=True,
         )
-        if not btns:
-            self.log_warning("未找到副本按钮, 退出任务", notify=True)
-            return False
 
         btn = min(btns, key=lambda x: x.y)
         self.operate_click(btn)
         self.click_traval_button()
         self.wait_in_team_after_teleport()
 
-        stamina_units = stamina // self.TASK_COST
-        if stamina_target is not None:
-            target_units = (stamina_target + self.TASK_COST - 1) // self.TASK_COST
-            stamina_units = min(stamina_units, target_units)
-            self.info_set("体力消耗目标", stamina_target)
-        reward_count = self.config.get(self.CONF_CLAIM_REWARD_COUNT, 0)
-        if reward_count > 0:
-            stamina_units = min(stamina_units, reward_count)
-        double_count = stamina_units // 2
-        single_count = stamina_units % 2
-        self.log_info(f"双倍次数: {double_count}, 单倍次数: {single_count}")
-
         self.enter_anomaly_from_interac(idx)
-
-        total_count = double_count + single_count
-        completed_count = 0
-        while completed_count < total_count:
-            double = completed_count < double_count
-            self.wait_until(self.find_exit, time_out=30)
-            self.wait_in_team()
-            self.sleep(1)
-            if not self.do_combat_and_claim(double):
-                self.log_warning("本次未成功领取奖励，退出副本后重试当前目标")
-                self.exit_anomaly()
-                self.enter_anomaly_from_interac(idx, retry=True)
-                continue
-            completed_count += 1
-            self.sleep(2)
-            if completed_count < total_count:
-                self.operate_click(0.621, 0.864)
-        self.operate_click(0.381, 0.861)
-        self.log_info("任务执行完毕")
         return True
 
     def enter_anomaly_from_interac(self, idx, retry=False):
         self.log_info("寻路至交互点并触发交互")
         direction = "s" if retry else "w"
-        self.walk_until_interac(direction=direction, raise_if_not_found=True)
-        self.wait_until(
-            lambda: not self.find_interac(),
-            post_action=lambda: self.send_interac(handle_claim=False),
-            time_out=10,
-            settle_time=0.5,
-        )
-
-        self.wait_until(lambda: self.find_one(Labels.stamina_icon), settle_time=0.5, time_out=10)
+        self.open_anomaly_entrance(direction=direction)
 
         # 不同操作 2: 选择对应序号的项目
         self.log_info(f"选择项目序号: {idx + 1}")
@@ -289,10 +342,13 @@ class AnomalyTask(BaseStaminaTask, BaseCombatTask):
         # 共同操作 3
         self.log_info("进入副本并等待")
         self.wait_until(
-            lambda: not self.find_one(Labels.stamina_icon),
+            lambda: not self.find_stamina_icon(),
             pre_action=lambda: self.operate_click(0.8008, 0.9042),
             time_out=10,
+            raise_if_not_found=True,
         )
+        self.wait_until(self.find_exit, time_out=30, raise_if_not_found=True)
+        self.wait_in_team()
 
     def do_combat_and_claim(self, double: bool):
         self.log_info("开始执行战斗流程")

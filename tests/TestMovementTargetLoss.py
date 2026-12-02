@@ -30,14 +30,14 @@ class TestMovementTargetLoss(unittest.TestCase):
 
     def test_target_loss_releases_movement_before_next_frame(self):
         task, probe, clock, held, observed_keys = self.walker([object(), None, None, None])
-        with patch("src.tasks.mixin.MovementMixin.time.time", side_effect=lambda: clock["now"]), patch("src.tasks.mixin.MovementMixin.time.monotonic", side_effect=lambda: clock["now"]):
+        with patch("src.utils.clock._read_monotonic", side_effect=lambda: clock["now"]):
             self.assertFalse(task._walk_to_box_loop(probe, time_out=1, end_condition=lambda: False))
         self.assertFalse(observed_keys[2], "stale target must not hold movement into another frame")
         self.assertFalse(held)
 
     def test_camera_recovery_does_not_extend_the_navigation_deadline(self):
         task, probe, clock, held, _ = self.walker([object()] * 50, [(key, False) for key in ("a", "d") * 25])
-        with patch("src.tasks.mixin.MovementMixin.time.time", side_effect=lambda: clock["now"]), patch("src.tasks.mixin.MovementMixin.time.monotonic", side_effect=lambda: clock["now"]):
+        with patch("src.utils.clock._read_monotonic", side_effect=lambda: clock["now"]):
             self.assertFalse(task._walk_to_box_loop(probe, time_out=2, end_condition=lambda: False))
         self.assertLessEqual(clock["now"], 2.01)
         self.assertFalse(held)
@@ -45,7 +45,7 @@ class TestMovementTargetLoss(unittest.TestCase):
     def test_cancel_releases_only_current_movement_key(self):
         task, probe, clock, held, _ = self.walker([object()] * 4)
         task.next_frame.side_effect = [None, RuntimeError("cancelled")]
-        with patch("src.tasks.mixin.MovementMixin.time.time", side_effect=lambda: clock["now"]), patch("src.tasks.mixin.MovementMixin.time.monotonic", side_effect=lambda: clock["now"]):
+        with patch("src.utils.clock._read_monotonic", side_effect=lambda: clock["now"]):
             with self.assertRaisesRegex(RuntimeError, "cancelled"):
                 task._walk_to_box_loop(probe, time_out=2, end_condition=lambda: False)
         self.assertFalse(held)

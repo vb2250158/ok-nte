@@ -53,6 +53,8 @@ class TestHunterNavigationStop(unittest.TestCase):
                          ("navigation_failed", 4, 1))
         routine = object.__new__(DailyRoutineTask)
         marker = TaskDisabledException("hunter_treasure_navigation_failed_no_retry")
+        routine.single_task_request = None
+        routine.task_status = {}
         routine.do_run = Mock(side_effect=marker)
         routine.disable = Mock()
         with patch.object(DailyRoutineTask.__bases__[0], "run", return_value=None):

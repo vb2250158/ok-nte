@@ -21,7 +21,7 @@ class TestAnomalyHunterResult(unittest.TestCase):
             "wait_in_team", "exit_anomaly", "sleep", "click_nearest_map_teleport", "ensure_main",
         ):
             setattr(task, name, Mock())
-        task.normalize_target = Mock(return_value=AnomalyHunter.TARGET_SOUND_KING)
+        task.normalize_target = Mock(return_value="Water Moon Pick")
         task.get_target_idx = Mock(return_value=0)
         task.get_stamina = Mock(return_value=stamina)
         task.resolve_stamina_target = Mock(return_value=200)

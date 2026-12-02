@@ -1,788 +1,300 @@
 import atexit
-import csv
-import io
-import re
-import subprocess
 import threading
-import time
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
+from typing import Literal
 
-import psutil
 from ok import ConfigOption, og
 from ok.util.logger import Logger
 
 from src import GAME_EXE
+from src.audio import routing_config, svcl
+from src.audio.routing_config import CONF_BACKGROUND_DEVICE, CONF_ENABLE, CONF_SVCL_PATH
+from src.audio.routing_config import discover_output_devices as discover_output_devices
+from src.audio.svcl import DEFAULT_RENDER_DEVICE as DEFAULT_RENDER_DEVICE
 from src.events import communicate
+from src.game_window import GameWindow, game_window, get_exit_event
 
 logger = Logger.get_logger(__name__)
 
-SVCL_URL = "https://www.nirsoft.net/utils/sound_volume_command_line.html"
-CONFIG_NAME = "Background Audio Routing"
-CONF_ENABLE = "Enable Background Audio Routing"
-CONF_SVCL_PATH = "SoundVolumeCommandLine Path"
-CONF_BACKGROUND_DEVICE = "Background Output Device"
-CONF_OPEN_DOWNLOAD_PAGE = "Open SoundVolumeCommandLine Download Page"
-DEFAULT_RENDER_DEVICE = "DefaultRenderDevice"
-DEFAULT_DEVICE_OPTIONS = [DEFAULT_RENDER_DEVICE]
-_COMMAND_TIMEOUT_SECONDS = 5
-_WINDOW_ROUTE_CHECK_INTERVAL_SECONDS = 2
-_IGNORED_SOUNDDEVICE_HOST_APIS = {"MME", "Windows WDM-KS"}
-_SOUND_ITEM_COLUMNS = "Command-LineFriendlyID,ItemID,DeviceState,Direction,ProcessID"
-_RESET_PATCH_ATTR = "_background_audio_routing_reset_patched"
+
+def audio_route_command(device: str, process_name: str | int = GAME_EXE) -> list[str]:
+    return svcl.audio_route_command(device, process_name)
 
 
 def create_background_audio_routing_config_option() -> ConfigOption:
-    device_options = _initial_device_options()
+    option = routing_config.create_config_option(
+        route_background_audio_for_current_window, restore_background_audio_router
+    )
     connect_background_audio_router()
-    return ConfigOption(
-        CONFIG_NAME,
-        {
-            CONF_ENABLE: False,
-            CONF_SVCL_PATH: "",
-            CONF_BACKGROUND_DEVICE: device_options[0],
-            CONF_OPEN_DOWNLOAD_PAGE: CONF_OPEN_DOWNLOAD_PAGE,
-        },
-        description=(
-            "Optionally route the game to a selected Windows output device while it is in "
-            "the background. SoundVolumeCommandLine is not bundled; select your own "
-            "downloaded copy."
-        ),
-        config_description={
-            CONF_ENABLE: "Switch game audio output when the game window leaves the foreground",
-            CONF_SVCL_PATH: "Select svcl.exe downloaded from NirSoft",
-            CONF_BACKGROUND_DEVICE: "Output device used while the game is in the background",
-            CONF_OPEN_DOWNLOAD_PAGE: "Open the official NirSoft SoundVolumeCommandLine page",
-        },
-        config_type={
-            CONF_SVCL_PATH: {
-                "type": "file_selector",
-                "filter": (
-                    "SoundVolumeCommandLine (svcl.exe);;Executable Files (*.exe);;All Files (*)"
-                ),
-                "dialog_title": "Select svcl.exe",
-            },
-            CONF_BACKGROUND_DEVICE: {
-                "type": "drop_down",
-                "options": device_options,
-            },
-            CONF_OPEN_DOWNLOAD_PAGE: {
-                "type": "button",
-                "text": "Open Download Page",
-                "callback": open_svcl_download_page,
-            },
-        },
-        validator=_background_audio_routing_validator(device_options),
+    return option
+
+
+def _routing_config():
+    return routing_config.get_config(
+        getattr(og, "global_config", None), restore_background_audio_router
     )
-
-
-def open_svcl_download_page(*_args, **_kwargs) -> None:
-    try:
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
-
-        QDesktopServices.openUrl(QUrl(SVCL_URL))
-    except Exception as exc:
-        logger.error("failed to open SoundVolumeCommandLine download page", exc)
-        _alert_error("Failed to open SoundVolumeCommandLine download page")
-
-
-def discover_output_devices() -> list[str]:
-    import sounddevice as sd
-
-    devices = list(DEFAULT_DEVICE_OPTIONS)
-    seen = {DEFAULT_RENDER_DEVICE.casefold()}
-    try:
-        sound_devices = list(sd.query_devices())
-        ignored_hostapi_indexes = _ignored_hostapi_indexes(sd.query_hostapis())
-        _extend_output_devices(devices, seen, sound_devices, ignored_hostapi_indexes)
-
-        if len(devices) == 1:
-            _extend_output_devices(devices, seen, sound_devices)
-    except Exception as exc:
-        logger.error(f"failed to query output devices using sounddevice: {exc}")
-    return devices
-
-
-def _ignored_hostapi_indexes(hostapis: Any) -> set[int]:
-    return {
-        i for i, api in enumerate(hostapis) if api.get("name") in _IGNORED_SOUNDDEVICE_HOST_APIS
-    }
-
-
-def _extend_output_devices(
-    devices: list[str],
-    seen: set[str],
-    sound_devices: list[Any],
-    ignored_hostapi_indexes: set[int] | None = None,
-) -> None:
-    for device in sound_devices:
-        if not _is_output_sound_device(device, ignored_hostapi_indexes):
-            continue
-        _append_unique_device(devices, seen, device["name"])
-
-
-def _is_output_sound_device(device: Any, ignored_hostapi_indexes: set[int] | None) -> bool:
-    if device["max_output_channels"] <= 0:
-        return False
-    return ignored_hostapi_indexes is None or device["hostapi"] not in ignored_hostapi_indexes
-
-
-def _append_unique_device(devices: list[str], seen: set[str], name: str) -> None:
-    key = name.casefold()
-    if key in seen:
-        return
-    seen.add(key)
-    devices.append(name)
-
-
-def _current_process_render_output_device(
-    data: list[dict[str, str]],
-    process_name: str,
-) -> "_RenderOutputDevice | None":
-    render_devices = _render_output_devices(data)
-    process_ids = _target_process_ids(process_name)
-    for record in data:
-        if not _is_app_record(record, process_ids):
-            continue
-        if record.get("direction", "").casefold() != "render":
-            continue
-        if record.get("devicestate", "").casefold() != "active":
-            continue
-        device = _resolve_app_render_output_device(
-            render_devices,
-            _application_command_device_name(record.get("commandlinefriendlyid", "")),
-            _sound_item_endpoint_key(record),
-        )
-        if device is not None:
-            return device
-    return None
-
-
-def _is_app_record(
-    record: dict[str, str],
-    process_ids: set[int],
-) -> bool:
-    item_type = record.get("type", "").casefold()
-    if item_type and item_type != "application":
-        return False
-    record_pid = _record_process_id(record)
-    return bool(process_ids) and record_pid in process_ids
-
-
-def _target_process_ids(process_name: str) -> set[int]:
-    process_name = process_name.casefold()
-    process_ids = set()
-    for proc in psutil.process_iter(["pid", "name"]):
-        try:
-            if (proc.info.get("name") or "").casefold() == process_name:
-                process_ids.add(int(proc.info["pid"]))
-        except (psutil.NoSuchProcess, psutil.AccessDenied, KeyError, TypeError, ValueError):
-            continue
-    return process_ids
-
-
-def _record_process_id(record: dict[str, str]) -> int | None:
-    value = record.get("processid")
-    if not value:
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        return None
-
-
-def _application_command_device_name(command_id: str) -> str:
-    parts = command_id.split("\\Application\\", 1)
-    return parts[0].strip() if len(parts) == 2 else ""
-
-
-def _resolve_target_output_device(
-    data: Any,
-    selected_device: str,
-) -> "_RenderOutputDevice | None":
-    if selected_device == DEFAULT_RENDER_DEVICE:
-        return _RenderOutputDevice(DEFAULT_RENDER_DEVICE, _device_match_key(DEFAULT_RENDER_DEVICE))
-
-    matches = [
-        device
-        for device in _render_output_devices(data)
-        if _sounddevice_name_matches_output(selected_device, device)
-    ]
-    unique_matches = _unique_output_devices(matches)
-    if len(unique_matches) == 1:
-        return unique_matches[0]
-    if len(unique_matches) > 1:
-        logger.warning(
-            "background audio routing skipped: selected output device is ambiguous in "
-            f"svcl sound items: selected={selected_device} candidates={unique_matches}"
-        )
-        return None
-
-    logger.warning(
-        "background audio routing skipped: selected output device was not found in "
-        "svcl render devices: "
-        f"selected={selected_device} svcl_devices={_render_devices_log(data)}"
-    )
-    return None
-
-
-def _resolve_app_render_output_device(
-    render_devices: list["_RenderOutputDevice"],
-    route_device: str,
-    endpoint_key: str,
-) -> "_RenderOutputDevice | None":
-    if endpoint_key:
-        for device in render_devices:
-            if device.endpoint_key == endpoint_key:
-                return device
-
-    matches = [
-        device for device in render_devices if device.match_key == _device_match_key(route_device)
-    ]
-    unique_matches = _unique_output_devices(matches)
-    if len(unique_matches) == 1:
-        return unique_matches[0]
-
-    logger.warning(
-        "background audio routing skipped: current output device is ambiguous in "
-        "svcl render devices: "
-        f"current={route_device} candidates={_render_device_records_log(matches)}"
-    )
-    return None
-
-
-def _unique_output_devices(
-    devices: list["_RenderOutputDevice"],
-) -> list["_RenderOutputDevice"]:
-    unique: dict[str, _RenderOutputDevice] = {}
-    for device in devices:
-        unique[device.route_device] = device
-    return list(unique.values())
-
-
-def _resolved_output_devices_match(
-    left: "_RenderOutputDevice",
-    right: "_RenderOutputDevice",
-) -> bool:
-    if left.route_device == right.route_device:
-        return True
-    if left.endpoint_key and right.endpoint_key:
-        return left.endpoint_key == right.endpoint_key
-    return left.match_key == right.match_key
-
-
-def _sounddevice_name_matches_output(
-    selected_device: str,
-    device: "_RenderOutputDevice",
-) -> bool:
-    selected_key = _device_match_key(selected_device)
-    if not selected_key:
-        return False
-    names = {
-        device.route_device,
-        device.controller,
-        device.endpoint,
-        f"{device.endpoint} ({device.controller})",
-    }
-    return selected_key in {_device_match_key(name) for name in names if name}
-
-
-def _render_devices_log(data: Any) -> list[dict[str, str]]:
-    return [
-        {
-            "route_device": device.route_device,
-            "endpoint": device.endpoint,
-            "controller": device.controller,
-        }
-        for device in _render_output_devices(data)
-    ]
-
-
-def _render_device_records_log(
-    devices: list["_RenderOutputDevice"],
-) -> list[dict[str, str]]:
-    return [
-        {
-            "route_device": device.route_device,
-            "endpoint": device.endpoint,
-            "controller": device.controller,
-            "endpoint_key": device.endpoint_key,
-        }
-        for device in devices
-    ]
-
-
-@dataclass(frozen=True)
-class _RenderOutputDevice:
-    route_device: str
-    match_key: str
-    endpoint_key: str = ""
-    controller: str = ""
-    endpoint: str = ""
-
-
-def _render_output_devices(data: list[dict[str, str]]) -> list[_RenderOutputDevice]:
-    devices = []
-    for record in data:
-        route_device = record.get("commandlinefriendlyid") or record.get("name", "")
-        if not _is_render_endpoint(record, route_device):
-            continue
-        controller, endpoint = _render_device_parts(route_device)
-        match_key = _device_match_key(controller)
-        if match_key:
-            devices.append(
-                _RenderOutputDevice(
-                    route_device,
-                    match_key,
-                    _sound_item_endpoint_key(record),
-                    controller,
-                    endpoint,
-                )
-            )
-    return devices
-
-
-def audio_route_command(device: str, process_name: str = GAME_EXE) -> list[str]:
-    if device != DEFAULT_RENDER_DEVICE and not _is_svcl_render_device_id(device):
-        raise ValueError(f"expected a render output device id, got: {device}")
-    return ["/SetAppDefault", device, "0", process_name]
 
 
 def connect_background_audio_router() -> None:
-    _router.connect_window_signal()
+    game_window.updated.connect(_router.on_window)
+    communicate.start_success.connect(_router.bind_exit)
 
 
 def restore_background_audio_router() -> None:
-    _router.restore_on_exit()
+    _router.request_restore()
 
 
 def route_background_audio_for_current_window() -> None:
-    _router.route_current_window_state()
+    _router.on_window(game_window.current, enabled=True)
 
 
 @dataclass(frozen=True)
-class _RouteRequest:
+class _BackgroundRequest:
     device: str
-    save_current: bool = False
+    exe_path: str
+
+
+type _RouteRequest = _BackgroundRequest | Literal["restore", "keep"]
+
+
+@dataclass(frozen=True)
+class _SavedRoute:
+    request: _BackgroundRequest
+    window: GameWindow
+    original_device: str
+    background_device: svcl.RenderOutputDevice
+    original_default_device: svcl.RenderOutputDevice | None
+
+    @property
+    def needs_restore(self) -> bool:
+        return self.original_device != self.background_device.route_device
 
 
 class _BackgroundAudioRouter:
     def __init__(self):
+        self._requested_window: GameWindow | None = None
         self._lock = threading.Lock()
         self._pending_route: _RouteRequest | None = None
-        self._requested_device: str | None = None
-        self._original_device: str | None = None
-        self._restore_exe_path: str | None = None
-        self._restore_needed = False
+        self._saved_route: _SavedRoute | None = None
         self._worker: threading.Thread | None = None
-        self._connected = False
-        self._bound_exit_event = None
-        self._last_visible: bool | None = None
-        self.last_mute_check = 0
+        self._warned_unknown_output_for: tuple[str, int | None, int | None] | None = None
 
-    def on_window(self, visible: bool, *_args) -> None:
-        now = time.time()
-        visible_changed = visible != self._last_visible
-        recently_checked = now - self.last_mute_check <= _WINDOW_ROUTE_CHECK_INTERVAL_SECONDS
-        if not visible_changed and recently_checked:
-            return
-        self._last_visible = visible
-        self.last_mute_check = now
-        self.request_route(visible)
+    def bind_exit(self, *_args) -> None:
+        if exit_event := get_exit_event():
+            exit_event.bind_stop(self)
 
-    def connect_window_signal(self) -> None:
-        self._bind_exit_event()
+    def on_window(self, window: GameWindow | None, enabled: bool | None = None) -> None:
         with self._lock:
-            if self._connected:
+            exit_event = get_exit_event()
+            if window != game_window.current or (exit_event is not None and exit_event.is_set()):
                 return
-            communicate.window.connect(self.on_window)
-            self._connected = True
+            self._requested_window = window
+            self._submit_route_locked(self._route_for_window(window, enabled))
 
-    def request_route(self, visible: bool) -> None:
-        self._request_route(visible)
-
-    def route_current_window_state(self) -> None:
-        self._bind_exit_event()
-        visible = self._current_window_visible()
-        if visible is not None:
-            self._request_route(visible, enabled=True)
-
-    def _request_route(self, visible: bool, enabled: bool | None = None) -> None:
-        self._bind_exit_event()
+    @staticmethod
+    def _route_for_window(window: GameWindow | None, enabled: bool | None) -> _RouteRequest:
+        if window is None or window.foreground is not False:
+            return "restore"
         config = _routing_config()
-        if config is None or not (config.get(CONF_ENABLE, False) if enabled is None else enabled):
-            return
+        if config is None:
+            return "keep"
+        if not (config.get(CONF_ENABLE, False) if enabled is None else enabled):
+            return "restore"
         exe_path = config.get(CONF_SVCL_PATH, "")
-        if not _is_svcl_path(exe_path):
+        if not exe_path:
             logger.warning("background audio routing skipped: svcl.exe is not configured")
-            return
+            return "keep"
 
-        device = self._route_device(visible, config)
-        if device is None:
-            return
+        device = config.get(CONF_BACKGROUND_DEVICE)
         if not device:
             logger.warning("background audio routing skipped: target output device is empty")
-            return
+            return "keep"
 
-        route = _RouteRequest(device=device, save_current=not visible)
+        return _BackgroundRequest(device, exe_path)
+
+    def request_restore(self) -> threading.Thread | None:
         with self._lock:
-            worker_running = self._worker is not None and self._worker.is_alive()
-            if route == self._pending_route or device == self._requested_device:
-                return
+            return self._submit_route_locked("restore")
+
+    def _submit_route_locked(self, route: _RouteRequest) -> threading.Thread | None:
+        if self._worker is not None and self._worker.is_alive():
             self._pending_route = route
-            self._restore_exe_path = exe_path
-            if worker_running:
-                return
-            self._worker = threading.Thread(
-                target=self._run_pending_routes,
-                args=(exe_path,),
-                name="background_audio_router",
-                daemon=True,
-            )
-            self._worker.start()
+            return self._worker
+        saved = self._saved_route
+        if not self._target_changed(saved) and not self._route_needed(route, saved):
+            return None
+        self._pending_route = route
+        self._worker = threading.Thread(
+            target=self._run_pending_routes,
+            name="background_audio_router",
+            daemon=True,
+        )
+        self._worker.start()
+        return self._worker
 
-    def _bind_exit_event(self) -> None:
-        exit_event = _ok_exit_event()
-        if exit_event is None:
-            return
-        with self._lock:
-            if self._bound_exit_event is exit_event:
-                return
-            self._bound_exit_event = exit_event
-        # bind_stop may call stop() synchronously when the event is already set.
-        # Do not invoke it while holding _lock, because stop() needs the same lock.
-        exit_event.bind_stop(self)
+    def _target_changed(self, saved: _SavedRoute | None) -> bool:
+        window = self._requested_window
+        return saved is not None and (window is None or saved.window.identity != window.identity)
 
-    def stop(self) -> None:
-        self.restore_on_exit()
+    @staticmethod
+    def _route_needed(route: _RouteRequest, saved: _SavedRoute | None) -> bool:
+        if isinstance(route, _BackgroundRequest):
+            return saved is None or saved.request.device != route.device
+        return route == "restore" and saved is not None and saved.needs_restore
 
-    def _current_window_visible(self) -> bool | None:
-        with self._lock:
-            if self._last_visible is not None:
-                return self._last_visible
-        hwnd_window = getattr(getattr(og, "device_manager", None), "hwnd_window", None)
-        visible = getattr(hwnd_window, "visible", None)
-        return visible if isinstance(visible, bool) else None
-
-    def _run_pending_routes(self, exe_path: str) -> None:
+    def _run_pending_routes(self) -> None:
         while True:
             with self._lock:
                 route = self._pending_route
-                self._pending_route = None
                 if route is None:
                     self._worker = None
                     return
-            routed_device = self._switch_process_device(
-                exe_path,
-                route.device,
-                save_current=route.save_current,
-            )
-            if routed_device:
-                self._mark_route_success(route, routed_device)
-
-    def _route_device(self, visible: bool, config) -> str | None:
-        if not visible:
-            return config.get(CONF_BACKGROUND_DEVICE)
-        with self._lock:
-            if not self._restore_needed or self._original_device is None:
-                if self._pending_route is not None and self._pending_route.save_current:
+                window = self._requested_window
+                saved = self._saved_route
+                if saved is not None and self._target_changed(saved):
+                    # Leave the latest request queued while restoring the previous target.
+                    previous = saved
+                else:
+                    previous = None
                     self._pending_route = None
-                return None
-            return self._original_device
+                    if not self._route_needed(route, saved):
+                        continue
+            if previous is not None:
+                self._restore_previous_target(previous)
+                continue
+            if isinstance(route, _BackgroundRequest):
+                if window is not None and window == game_window.current:
+                    self._route_to_background(route, window, saved)
+            elif saved is not None and self._restore_output(saved):
+                with self._lock:
+                    self._saved_route = None
 
-    def _mark_route_success(self, route: _RouteRequest, routed_device: str) -> None:
+    def _restore_previous_target(self, saved: _SavedRoute) -> None:
+        restored = not saved.needs_restore or self._restore_output(saved)
+        if not restored:
+            exit_event = get_exit_event()
+            if (exit_event is None or not exit_event.is_set()) and saved.window.process_ids():
+                restored = self._restore_output(saved)
+                if not restored:
+                    logger.warning("game audio restore failed after retry")
         with self._lock:
-            if route.save_current:
-                self._requested_device = route.device
-                original_device = self._original_device or DEFAULT_RENDER_DEVICE
-                self._restore_needed = routed_device != original_device
-                return
-            self._requested_device = None
-            self._original_device = None
-            self._restore_needed = False
+            if restored or self._target_changed(saved):
+                self._saved_route = None
 
-    def _switch_process_device(self, exe_path: str, device: str, save_current: bool = False) -> str:
-        route_device = self._prepare_background_route(exe_path, device) if save_current else device
-        if not route_device:
-            return ""
+    @staticmethod
+    def _read_output(
+        exe_path: str, window: GameWindow
+    ) -> tuple[list[dict[str, str]], svcl.RenderOutputDevice, str | int] | None:
+        pids = window.process_ids()
+        if not pids:
+            return None
+        data = svcl.list_sound_items(exe_path)
+        session = svcl.find_render_session(data, pids)
+        if session is None:
+            return None
+        device, pid = session
+        return data, device, pid if window.hwnd else window.exe
 
+    def _route_to_background(
+        self, request: _BackgroundRequest, window: GameWindow, saved: _SavedRoute | None
+    ) -> None:
         try:
-            command = [exe_path, *audio_route_command(route_device)]
-        except ValueError as exc:
-            logger.warning(f"background audio routing skipped: {exc}")
-            return ""
-        logger.info(
-            f"route game audio output: tool={Path(exe_path).name} "
-            f"device={route_device} process={GAME_EXE}"
-        )
-        try:
-            result = subprocess.run(  # NOSONAR
-                command,
-                capture_output=True,
-                text=True,
-                timeout=_COMMAND_TIMEOUT_SECONDS,
-                check=False,
-                shell=False,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-        except Exception as exc:
-            logger.error("failed to route game audio with svcl", exc)
-            return ""
-        if result.returncode != 0:
-            logger.warning(f"svcl audio route failed with exit code {result.returncode}")
-            return ""
-        return route_device
-
-    def _prepare_background_route(self, exe_path: str, selected_device: str) -> str:
-        try:
-            data = _export_sound_items(exe_path)
+            current = self._read_output(request.exe_path, window)
         except Exception as exc:
             logger.warning(f"failed to list svcl sound items before background route: {exc}")
-            return ""
+            return
 
-        current_render_device = _current_process_render_output_device(data, GAME_EXE)
-        if current_render_device is None:
-            logger.warning("background audio routing skipped: current output device is unknown")
-            return ""
+        if current is None:
+            if self._warned_unknown_output_for != window.identity:
+                self._warned_unknown_output_for = window.identity
+                logger.warning("background audio routing skipped: current output device is unknown")
+            return
+        self._warned_unknown_output_for = None
+        data, current_render_device, process = current
 
-        target_device = _resolve_target_output_device(data, selected_device)
+        target_device = svcl.resolve_output_device(data, request.device)
         if target_device is None:
-            return ""
+            return
 
+        default_device = svcl.default_output_device(data)
         original_device = (
             DEFAULT_RENDER_DEVICE
-            if _resolved_output_devices_match(current_render_device, target_device)
+            if svcl.same_output_device(current_render_device, target_device)
             else current_render_device.route_device
         )
+        original_default = (
+            default_device
+            if default_device and svcl.same_output_device(current_render_device, default_device)
+            else None
+        )
+        if saved is not None:
+            previous = self._background_output(saved, default_device)
+            if previous is not None and svcl.same_output_device(current_render_device, previous):
+                original_device = saved.original_device
+                original_default = saved.original_default_device
+
+        if not svcl.set_app_output(request.exe_path, target_device.route_device, process):
+            return
+        with self._lock:
+            self._saved_route = _SavedRoute(
+                request, window, original_device, target_device, original_default
+            )
         logger.info(
-            "save game audio output before background route: "
+            "saved game audio output for restore: "
             f"current={current_render_device.route_device} target={target_device.route_device} "
             f"restore={original_device}"
         )
-        with self._lock:
-            self._original_device = original_device
-        return target_device.route_device
 
-    def restore_on_exit(self) -> None:
-        with self._lock:
-            worker = self._worker
-            self._pending_route = None
-        if worker is not None and worker is not threading.current_thread() and worker.is_alive():
-            worker.join(timeout=_COMMAND_TIMEOUT_SECONDS + 0.5)
+    @staticmethod
+    def _background_output(
+        saved: _SavedRoute, default_device: svcl.RenderOutputDevice | None
+    ) -> svcl.RenderOutputDevice | None:
+        if saved.background_device.route_device == DEFAULT_RENDER_DEVICE:
+            return default_device
+        return saved.background_device
 
-        with self._lock:
-            exe_path = self._restore_exe_path or _configured_svcl_path()
-            restore_needed = self._restore_needed
-            restore_device = self._original_device
-        if not restore_needed or not _is_svcl_path(exe_path):
-            return
-        if not restore_device:
-            logger.warning(
-                "background audio routing restore skipped: original output device is unknown"
-            )
-            return
-        logger.info(f"restore game audio output on exit: device={restore_device}")
-        if self._switch_process_device(exe_path, restore_device):
-            with self._lock:
-                self._requested_device = None
-                self._original_device = None
-                self._restore_needed = False
+    def _restore_output(self, saved: _SavedRoute) -> bool:
+        exe_path = saved.request.exe_path
+        try:
+            current = self._read_output(exe_path, saved.window)
+        except Exception as exc:
+            logger.warning(f"game audio restore skipped: cannot read current output device: {exc}")
+            return False
+        if current is None:
+            logger.warning("game audio restore skipped: current output device is unknown")
+            return False
+        data, current_device, process = current
+        default_device = svcl.default_output_device(data)
+        expected = self._background_output(saved, default_device)
+        if expected is None:
+            return False
+        device = saved.original_device
+        logger.info(
+            "check game audio output before restore: "
+            f"current={current_device.route_device} background={expected.route_device} "
+            f"restore={device} "
+            f"system_default={default_device.route_device if default_device else 'unknown'}"
+        )
+        if not svcl.same_output_device(current_device, expected):
+            logger.info("game audio output device changed externally; keeping the new selection")
+            return True
 
+        original_default = saved.original_default_device
+        if (
+            original_default is not None
+            and default_device is not None
+            and not svcl.same_output_device(original_default, default_device)
+        ):
+            logger.info("system default output changed, restoring the system default")
+            device = DEFAULT_RENDER_DEVICE
+        return svcl.set_app_output(exe_path, device, process)
 
-def _routing_config():
-    global_config = getattr(og, "global_config", None)
-    if global_config is None:
-        return None
-    try:
-        config = global_config.get_config(CONFIG_NAME)
-    except Exception as exc:
-        logger.debug(f"background audio routing config unavailable: {exc}")
-        return None
-    _patch_reset_to_restore_audio(config)
-    return config
-
-
-def _patch_reset_to_restore_audio(config) -> None:
-    if getattr(config, _RESET_PATCH_ATTR, False):
-        return
-    reset_to_default = getattr(config, "reset_to_default", None)
-    if reset_to_default is None:
-        return
-
-    def reset_to_default_with_audio_restore(*args, **kwargs):
-        was_enabled = bool(config.get(CONF_ENABLE, False))
-        reset_to_default(*args, **kwargs)
-        if was_enabled and not bool(config.get(CONF_ENABLE, False)):
-            restore_background_audio_router()
-
-    config.reset_to_default = reset_to_default_with_audio_restore
-    setattr(config, _RESET_PATCH_ATTR, True)
-
-
-def _ok_exit_event():
-    exit_event = getattr(og, "exit_event", None)
-    if exit_event is not None:
-        return exit_event
-    ok_instance = getattr(og, "ok", None)
-    return getattr(ok_instance, "exit_event", None)
-
-
-def _configured_svcl_path() -> str:
-    config = _routing_config()
-    if not config:
-        return ""
-    value = config.get(CONF_SVCL_PATH, "")
-    return value if isinstance(value, str) else ""
-
-
-def _initial_device_options() -> list[str]:
-    return discover_output_devices()
-
-
-def _background_audio_routing_validator(device_options: list[str]):
-    def validator(key, value):
-        if key == CONF_ENABLE:
-            if value:
-                route_background_audio_for_current_window()
-            else:
-                restore_background_audio_router()
-        if key == CONF_BACKGROUND_DEVICE and value not in device_options:
-            return False, "Selected background output device is unavailable"
-        if key == CONF_SVCL_PATH and value and not _is_svcl_path(value):
-            return False, "Please select svcl.exe"
-        return True, None
-
-    return validator
-
-
-def _is_svcl_path(exe_path: str) -> bool:
-    if not exe_path:
-        return False
-    path = Path(exe_path)
-    return path.is_file() and path.name.lower() == "svcl.exe"  # NOSONAR
-
-
-def _export_sound_items(exe_path: str):
-    if not exe_path:
-        raise RuntimeError("Please select svcl.exe first")
-    if not _is_svcl_path(exe_path):
-        raise RuntimeError("Please select a valid svcl.exe file")
-
-    command = [
-        exe_path,
-        "/scomma",
-        "",
-        "/Columns",
-        _SOUND_ITEM_COLUMNS,
-    ]
-    result = subprocess.run(  # NOSONAR
-        command,
-        capture_output=True,
-        timeout=_COMMAND_TIMEOUT_SECONDS,
-        check=False,
-        shell=False,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"svcl failed to list sound items, exit code {result.returncode}")
-    data = _parse_sound_items_csv(_decode_sound_items_stdout(result.stdout))
-    return data
-
-
-def _decode_sound_items_stdout(stdout: bytes | str) -> str:
-    if isinstance(stdout, str):
-        return stdout
-    try:
-        return stdout.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return stdout.decode(errors="replace")
-
-
-def _parse_sound_items_csv(text: str) -> list[dict[str, str]]:
-    records = []
-    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
-    if reader.fieldnames:
-        reader.fieldnames = [re.sub(r"[\s_\-]+", "", k).casefold() for k in reader.fieldnames]
-
-    for row in reader:
-        command_id = row.get("commandlinefriendlyid")
-        if not command_id:
-            continue
-        record = dict(row)
-        record.setdefault("type", _sound_item_type(command_id))
-        record.setdefault("name", _sound_item_name(command_id))
-        records.append(record)
-    return records
-
-
-def _sound_item_type(command_id: str) -> str:
-    command_id_lower = command_id.casefold()
-    if "\\application\\" in command_id_lower:
-        return "Application"
-    if "\\device\\" in command_id_lower:
-        return "Device"
-    if "\\subunit\\" in command_id_lower:
-        return "Subunit"
-    return ""
-
-
-def _sound_item_name(command_id: str) -> str:
-    for marker in ("\\Application\\", "\\Device\\", "\\Subunit\\"):
-        if marker in command_id:
-            value = command_id.split(marker, 1)[1]
-            if marker == "\\Device\\":
-                value = re.sub(r"\\(?:Render|Capture)$", "", value, flags=re.IGNORECASE)
-            return value.strip()
-    return command_id
-
-
-def _is_render_endpoint(record: dict[str, str], device_id: str) -> bool:
-    device_id_lower = device_id.casefold()
-    if not _is_svcl_render_device_id(device_id):
-        return False
-    if "\\subunit\\" in device_id_lower or record.get("type", "").casefold() == "subunit":
-        return False
-    return "\\capture" not in device_id_lower and record.get("type", "").casefold() != "application"
-
-
-def _is_svcl_render_device_id(device: str) -> bool:
-    device_lower = device.casefold()
-    return "\\device\\" in device_lower and "\\render" in device_lower
-
-
-def _render_device_parts(device: str) -> tuple[str, str]:
-    parts = device.split("\\")
-    for index, part in enumerate(parts):
-        if part.casefold() == "device" and index > 0 and index + 1 < len(parts):
-            return parts[index - 1], parts[index + 1]
-    return device, ""
-
-
-def _sound_item_endpoint_key(record: dict[str, str]) -> str:
-    item_id = record.get("itemid", "")
-    match = re.search(r"\{0\.0\.[01]\.00000000\}\.\{([^}]+)\}", item_id, re.IGNORECASE)
-    return match.group(1).casefold() if match else ""
-
-
-def _device_match_key(device: str) -> str:
-    if not isinstance(device, str):
-        return ""
-    device = device.casefold()
-    device = device.replace("®", "").replace("™", "").replace("©", "")
-    device = re.sub(r"\((?:r|tm|c)\)", "", device)
-    return "".join(character for character in device if character.isalnum())
-
-
-def _alert_error(message: str) -> None:
-    try:
-        from ok.ui.qt.util.Alert import alert_error
-
-        alert_error(message)
-    except Exception:
-        logger.error(message)
+    def stop(self) -> None:
+        worker = self.request_restore()
+        if worker is not None and worker is not threading.current_thread():
+            # A background switch and the following restore can each call SVCL twice.
+            worker.join(timeout=4 * svcl.COMMAND_TIMEOUT_SECONDS + 0.5)
 
 
 _router = _BackgroundAudioRouter()
-atexit.register(restore_background_audio_router)
+atexit.register(_router.stop)

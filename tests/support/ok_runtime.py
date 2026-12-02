@@ -33,6 +33,7 @@ from __future__ import annotations
 import os
 import tempfile
 import threading
+from unittest import TestCase
 
 import ok as _ok
 import ok.test as _ok_test
@@ -40,6 +41,8 @@ import ok.test.TaskTestCase as _ok_task_test_case
 from ok.task.TaskExecutor import TaskExecutor
 from ok.ui.qt.Communicate import communicate
 from ok.util.handler import ExitEvent
+from PySide6.QtWidgets import QApplication
+from shiboken6 import delete, isValid
 
 _ORIGINALS_ATTR = "_ok_nte_runtime_isolation_originals"
 _TEST_CUSTOM_CHARS_ROOT = tempfile.TemporaryDirectory(
@@ -71,18 +74,23 @@ _OK_GLOBAL_STATE_ATTRS = (
 )
 
 
+def isolate_qt_widgets(test_case: TestCase) -> None:
+    """Destroy unparented widgets created by the test after teardown."""
+    existing_widgets = set(QApplication.topLevelWidgets())
+
+    def destroy_new_widgets() -> None:
+        # unittest does not run the Qt event loop that handles deleteLater().
+        for widget in QApplication.topLevelWidgets():
+            if widget not in existing_widgets and isValid(widget) and widget.parentWidget() is None:
+                delete(widget)
+
+    test_case.addCleanup(destroy_new_widgets)
+
+
 def _disable_async_preheats_for_tests() -> None:
     """Avoid background cache workers crossing TaskTestCase boundaries."""
     from src.char.custom.CustomCharManager import CustomCharManager
-    from src.tasks.mixin.CharUIMixin import CharElementUIMixin
 
-    if not hasattr(CharElementUIMixin, "_ok_nte_original_preheat"):
-        CharElementUIMixin._ok_nte_original_preheat = (
-            CharElementUIMixin.preheat_element_template_cache_async
-        )
-        CharElementUIMixin.preheat_element_template_cache_async = classmethod(
-            lambda _cls: None
-        )
     if not hasattr(CustomCharManager, "_ok_nte_original_preheat"):
         CustomCharManager._ok_nte_original_preheat = CustomCharManager.preheat_feature_cache_async
         CustomCharManager.preheat_feature_cache_async = lambda _self: None
@@ -137,7 +145,7 @@ def install_ok_test_runtime_isolation() -> None:
             # translations consistent with the suite's selected language.
             from ok.ui.qt.util.app import cfg as qt_config
 
-            test_config["locale"] = qt_config.get(qt_config.language).value.name()
+            test_config["locale"] = qt_config.language.value.name()
             test_config["my_app"] = None
             test_config["blur_area"] = None
 
@@ -202,9 +210,6 @@ def install_ok_test_runtime_isolation() -> None:
 
 def reset_ok_runtime_state() -> None:
     """Clear ok-script process globals that leak between TaskTestCase classes."""
-    from src.utils.visual_template_cache import reset_visual_template_cache_for_tests
-
-    reset_visual_template_cache_for_tests()
     ExitEvent.queues = set()
     ExitEvent.to_stops = set()
     _ok.OK.exit_event = ExitEvent()

@@ -67,7 +67,23 @@ class LauncherTask(BaseNTETask):
         self.capture_config = DynamicConfig()
 
     def run(self):
+        super().run()
+        try:
+            self.do_run()
+        except FinishedException:
+            raise
+        except Exception as e:
+            self.log_error("LauncherTask Error", e, notify=True)
+            self.executor.pause()
+            raise
+
+    def do_run(self):
         self.scene.set_game_capture_ready(False)
+        if self.is_browser():
+            self.scene.set_logged_in(False)
+            self.browser_start()
+            self.scene.set_game_capture_ready(True)
+            return
         self.log_info("Launcher task started")
         dismiss_screensaver()
 
@@ -150,10 +166,10 @@ class LauncherTask(BaseNTETask):
 
     def _click_start_game(self, time_out=120):
         self.log_info(f"Looking for launcher Start Game button for up to {time_out}s")
-        deadline = time.time() + time_out
+        timer = self.clock.timer(timeout=time_out)
         start_click_pending = False
-        while time.time() < deadline:
-            loop_start = time.time()
+        while not timer.expired():
+            loop_start = self.clock.now()
             if self._find_process(GAME_EXE):
                 self.log_info(
                     "Game process appeared while checking launcher; treating launch as successful"
@@ -210,7 +226,7 @@ class LauncherTask(BaseNTETask):
                         interval=10,
                     )
                     self.sleep(1)
-                    deadline = self._extend_deadline_for_update(deadline, loop_start)
+                    self._extend_timeout_for_update(timer, loop_start)
                     continue
 
             self.sleep(1)
@@ -223,8 +239,8 @@ class LauncherTask(BaseNTETask):
         is_ready = self._launcher_button_ready()
         return is_ready, button
 
-    def _extend_deadline_for_update(self, deadline, start_time):
-        return deadline + time.time() - start_time
+    def _extend_timeout_for_update(self, timer, start_time):
+        timer.extend(self.clock.now() - start_time)
 
     def _find_launcher_button(self):
         to_find = [Labels.launcher_start, Labels.launcher_update]
@@ -253,10 +269,10 @@ class LauncherTask(BaseNTETask):
                 time.sleep(0.1)
                 continue
 
-            started = time.monotonic()
+            started = self.clock.now()
             time.sleep(min(remaining, 0.1))
             if not (self.paused or self.executor.paused):
-                remaining -= time.monotonic() - started
+                remaining -= self.clock.now() - started
 
     def _ensure_launcher_visible(self):
         _, launcher_hwnd = self._find_process_window(LAUNCHER_EXE, require_title=True)
@@ -288,8 +304,8 @@ class LauncherTask(BaseNTETask):
                     f"Cannot find game window, retrying capture ({attempt + 1}/{attempts})"
                 )
         time_out = 10
-        deadline = time.time() + time_out
-        while time.time() < deadline:
+        timer = self.clock.timer(timeout=time_out)
+        while not timer.expired():
             if not self.executor.connected():
                 self.log_info("executor not connected try refresh")
                 self.executor.device_manager.refresh()
@@ -315,40 +331,37 @@ class LauncherTask(BaseNTETask):
             f"Waiting for process and window {exe_label} for up to {time_out}s "
             f"(settle_window={settle_window})"
         )
-        start = time.time()
-        while time.time() - start < time_out:
+        start = self.clock.now()
+        while self.clock.now() - start < time_out:
             proc, hwnd = self._find_process_window(
                 exe_name,
                 require_title=exe_name == LAUNCHER_EXE,
             )
-            if proc:
-                if hwnd:
-                    self._restore_window_if_minimized(hwnd, exe_name)
-                    size = self._get_window_size(hwnd)
-                    if not self._is_usable_window_size(size):
-                        elapsed = int(time.time() - start)
-                        self.log_info(
-                            f"Window for {exe_label} exists but is too small; "
-                            f"hwnd={hwnd}, size={size[0]}x{size[1]}, elapsed={elapsed}s",
-                        )
+            if proc and hwnd:
+                self._restore_window_if_minimized(hwnd, exe_name)
+                size = self._get_window_size(hwnd)
+                if not self._is_usable_window_size(size):
+                    elapsed = int(self.clock.now() - start)
+                    self.log_info(
+                        f"Window for {exe_label} exists but is too small; "
+                        f"hwnd={hwnd}, size={size[0]}x{size[1]}, elapsed={elapsed}s",
+                    )
+                    self._sleep_for_window_poll(1)
+                    continue
+
+                if settle_window:
+                    if not self._wait_for_window_size_to_settle(hwnd, exe_label, start, time_out):
                         self._sleep_for_window_poll(1)
                         continue
+                    size = self._get_window_size(hwnd)
 
-                    if settle_window:
-                        if not self._wait_for_window_size_to_settle(
-                            hwnd, exe_label, start, time_out
-                        ):
-                            self._sleep_for_window_poll(1)
-                            continue
-                        size = self._get_window_size(hwnd)
+                self.log_info(
+                    f"Found process and window {exe_label}: "
+                    f"{self._format_process(proc)}, hwnd={hwnd}, size={size[0]}x{size[1]}",
+                )
+                return proc
 
-                    self.log_info(
-                        f"Found process and window {exe_label}: "
-                        f"{self._format_process(proc)}, hwnd={hwnd}, size={size[0]}x{size[1]}",
-                    )
-                    return proc
-
-            elapsed = int(time.time() - start)
+            elapsed = int(self.clock.now() - start)
             if proc:
                 self.log_info(
                     f"Process {exe_label} exists, waiting for window; elapsed={elapsed}s",
@@ -446,10 +459,10 @@ class LauncherTask(BaseNTETask):
 
     def _wait_for_window_size_to_settle(self, hwnd, exe_name, wait_start, time_out, settle_time=8):
         self.log_info(f"Waiting for {exe_name} window size to settle for {settle_time}s")
-        stable_start = time.time()
+        stable_start = self.clock.now()
         last_size = self._get_window_size(hwnd)
 
-        while time.time() - wait_start < time_out:
+        while self.clock.now() - wait_start < time_out:
             if not win32gui.IsWindow(hwnd):
                 self.log_warning(f"Window for {exe_name} disappeared while settling; hwnd={hwnd}")
                 return False
@@ -457,19 +470,19 @@ class LauncherTask(BaseNTETask):
             self._restore_window_if_minimized(hwnd, exe_name)
             size = self._get_window_size(hwnd)
             if not self._is_usable_window_size(size):
-                stable_start = time.time()
+                stable_start = self.clock.now()
             elif size != last_size:
                 self.log_info(
                     f"Window size for {exe_name} changed while settling: "
                     f"{last_size[0]}x{last_size[1]} -> {size[0]}x{size[1]}"
                 )
-                stable_start = time.time()
+                stable_start = self.clock.now()
                 last_size = size
-            elif time.time() - stable_start >= settle_time:
+            elif self.clock.now() - stable_start >= settle_time:
                 self.log_info(f"Window size for {exe_name} settled at {size[0]}x{size[1]}")
                 return True
 
-            stable_for = max(0, time.time() - stable_start)
+            stable_for = max(0, self.clock.now() - stable_start)
             self.log_info_gated(
                 f"Waiting for {exe_name} window to settle; "
                 f"size={size[0]}x{size[1]}, stable_for={stable_for:.1f}s/{settle_time}s",
@@ -679,6 +692,45 @@ class LauncherTask(BaseNTETask):
             communicate.restart_admin.emit()
             return False
         return True
+
+    def browser_start(self):
+        timer = self.clock.timer(timeout=120)
+        settle_time = None
+        while not timer.expired():
+            confirm_start_box = self.box_of_screen(0.4980, 0.5271, 0.6008, 0.6313)
+            if self.find_one(Labels.browser_node, horizontal_variance=0.1):
+                settle_time = None
+                if not self.wait_click_feature(
+                    Labels.browser_node_rec,
+                    vertical_variance=0.2,
+                    raise_if_not_found=False,
+                    time_out=5,
+                ):
+                    continue
+                if not self.wait_click_feature(
+                    Labels.browser_node_confirm,
+                    horizontal_variance=0.1,
+                    raise_if_not_found=False,
+                    time_out=5,
+                ):
+                    continue
+                self.wait_until(
+                    lambda: not self.find_one(Labels.browser_node, horizontal_variance=0.1),
+                    time_out=10,
+                )
+            elif confirm_start := self.find_one(Labels.browser_node_confirm, box=confirm_start_box):
+                settle_time = None
+                self.click(confirm_start, after_sleep=2)
+            elif start_game := self.find_one(Labels.browser_start_game, horizontal_variance=0.1):
+                settle_time = None
+                self.click(start_game, after_sleep=2)
+            else:
+                if settle_time is None:
+                    settle_time = self.clock.now()
+                if self.clock.now() - settle_time > 2:
+                    break
+        else:
+            raise TaskDisabledException("Timed out for browser start game")
 
 
 launcher_btn_ready_color = {

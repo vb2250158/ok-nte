@@ -17,6 +17,7 @@ class TestRewardStatusInspection(unittest.TestCase):
         for name in ("ensure_main", "openESCpanel", "open_mail_panel", "openF2panel", "sleep",
                      "operate_click", "log_info", "log_error"):
             setattr(task, name, Mock())
+        task.is_in_team = Mock(return_value=True)
         task.pos = Mock()
         task.pos.panels.f2.mission = (0.1, 0.2)
         task.wait_panel = Mock(return_value=True)
@@ -77,7 +78,7 @@ class TestRewardStatusInspection(unittest.TestCase):
         task.config[SETTING] = False
         self.assertIs(task.claim_mail(), True)
         task.inspect_reward_page.assert_not_called()
-        task.ensure_main.assert_not_called()
+        task.ensure_main.assert_called_once()
 
     def test_export_is_exact_input_and_one_fresh_frame(self):
         task = object.__new__(RewardStatusInspectionMixin)

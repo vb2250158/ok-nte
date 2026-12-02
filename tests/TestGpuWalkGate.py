@@ -51,6 +51,7 @@ class TestOpenVINODevicePolicy(unittest.TestCase):
                 raise RuntimeError("Status -11: CL_BUILD_PROGRAM_FAILURE ptxas fatal")
             return f"compiled:{device}"
 
+        detector._inference_num_threads = 2
         detector.core.compile_model = compile_model
         cached = []
 

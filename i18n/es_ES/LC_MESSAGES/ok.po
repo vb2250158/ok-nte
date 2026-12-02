@@ -42,8 +42,8 @@ msgstr "Tecla definitiva"
 msgid "Your computer's local time when the monthly card will popup, hour in (1-24)"
 msgstr "Hora local para el aviso de tarjeta mensual (1-24)"
 
-msgid "[内置代码]"
-msgstr "[Código incorporado]"
+msgid "内置代码"
+msgstr "Código incorporado"
 
 msgid "{combo}: {} 删除成功"
 msgstr "{combo}: {} eliminado con éxito"
@@ -197,9 +197,6 @@ msgstr "Multiplicador de duración del toque"
 
 msgid "点按模式专用。用于微调每次按键的持续时间"
 msgstr "Solo para el modo Tocar. Se usa para ajustar la duración de cada pulsación de tecla."
-
-msgid "编辑名称"
-msgstr "Editar nombre"
 
 msgid "自动完成一轮或多轮钓鱼"
 msgstr "Completar automáticamente una o más rondas de pesca"
@@ -831,8 +828,8 @@ msgstr "Muebles de anomalía"
 msgid "每2小时重新登入"
 msgstr "Reiniciar sesión cada 2 horas"
 
-msgid "除了选择内建存在的 [{combo}] 外,您也可以自己输入名称来建立自己的 [{combo}]。"
-msgstr "Además de seleccionar un [{combo}] integrado, también puedes ingresar un nombre para crear tu propio [{combo}]."
+msgid "除了选择内建存在的 [{combo}] 外,您也可以自己输入名称来建立自己的 [文本型{combo}]。"
+msgstr "Además de seleccionar una [{combo}] integrada, también puedes introducir un nombre para crear tu propia [{combo} en formato de texto]."
 
 msgid ""
 "<b>外置代码用法:</b><br>"
@@ -850,6 +847,12 @@ msgstr ""
 
 msgid "九百九十九夜"
 msgstr "999 Nights"
+
+msgid "商店购买"
+msgstr "Compra en tienda"
+
+msgid "纽扣商店购买异构单元"
+msgstr "Compra de unidades heterogéneas en la tienda de botones"
 
 msgid "巧克力火山-底层最左边的篝火"
 msgstr "Volcán de Chocolate - Hoguera del extremo izquierdo del piso inferior"
@@ -943,8 +946,9 @@ msgstr ""
 msgid "大世界检测失败: 请检查游戏内 UI 透明度是否已设置为 1.0。"
 msgstr "Error al detectar el mundo abierto: compruebe si la opacidad de la interfaz de usuario en el juego se ha establecido en 1.0."
 
-msgid "当前 CPU 不支持 AVX2, 无法运行 OpenVINO 2026 CPU 推理；自动战斗的目标检测将不可用，交战流畅度将受到影响。"
-msgstr "La CPU actual no admite AVX2, por lo que no se puede ejecutar la inferencia de CPU de OpenVINO 2026; la detección de objetivos para el combate automático no estará disponible y la fluidez del combate se verá afectada."
+#, python-brace-format
+msgid "当前 CPU 不支持 AVX2, OpenVINO 检测器 {model} 无法启用。"
+msgstr "La CPU actual no admite AVX2. No se pudo activar el detector {model} de OpenVINO."
 
 msgid "战斗后等待至时长上限"
 msgstr "Esperar hasta la duración máxima después del combate"
@@ -970,8 +974,11 @@ msgstr "Continuar regalos"
 msgid "停止"
 msgstr "Detener"
 
-msgid "在游戏赠礼页点击{}。点击礼物卡片可设定优先级，再次点击取消。"
-msgstr "Haga clic en {} en la página de regalos del juego. Haga clic en una tarjeta de regalo para establecer la prioridad, haga clic de nuevo para cancelar."
+msgid "在游戏赠礼页点击{}"
+msgstr "Haga clic en {} en la página de regalos del juego"
+
+msgid "点击礼物卡片可设定优先级，再次点击取消"
+msgstr "Haga clic en una tarjeta de regalo para establecer la prioridad, haga clic de nuevo para cancelar"
 
 msgid "赠礼状态"
 msgstr "Estado de regalos"
@@ -1125,8 +1132,8 @@ msgstr "Gestión de datos"
 msgid "关闭"
 msgstr "Cerrar"
 
-msgid "[外置代码]"
-msgstr "[Código externo]"
+msgid "外置代码"
+msgstr "Código externo"
 
 msgid "打开外置代码目录"
 msgstr "Abrir carpeta de código externo"
@@ -1248,14 +1255,15 @@ msgstr "Identificación de Equipo"
 msgid "提示"
 msgstr "Consejos"
 
-msgid "<p><b style=\"color: #d83b01;\">注意：</b>此面板 <b style=\"color: #d83b01;\">不会</b> 在进入战斗或更换阵容时实时自动刷新或同步显示。<br>这是个用于向数据库关联或添加 <b style=\"color: #0078d7;\">角色特征</b> 的工具面板。<br>点击 <b style=\"color: #0078d7;\">{scan_team}</b> 后点击 <b style=\"color: #0078d7;\">关联或添加</b> 特征, 自动战斗时就会识别对应的角色。<br>如果不想管理 <b style=\"color: #0078d7;\">角色特征</b>, 可以直接使用 <b style=\"color: #0078d7;\">{fixed_team}</b> 功能。</p>"
-msgstr "<p><b style=\"color: #d83b01;\">Nota:</b> Este panel <b style=\"color: #d83b01;\">NO</b> se actualiza ni sincroniza automáticamente en tiempo real al entrar en combate o cambiar la alineación.<br>Es un panel de herramientas para asociar o agregar <b style=\"color: #0078d7;\">Características de Personaje</b> a la base de datos.<br>Haz clic en <b style=\"color: #0078d7;\">{scan_team}</b> y luego en <b style=\"color: #0078d7;\">Asociar o Agregar</b> característica para que el combate automático reconozca a los personajes correspondientes.<br>Si no deseas gestionar las <b style=\"color: #0078d7;\">Características de Personaje</b>, puedes usar directamente la función <b style=\"color: #0078d7;\">{fixed_team}</b>.</p>"
+msgid "<p><b style=\"color: #d83b01;\">注意：</b>此面板 <b style=\"color: #d83b01;\">不会</b> 在进入战斗或更换阵容时实时自动刷新或同步显示。<br>这是个用于向数据库关联或添加 [角色特征] 的工具面板。<br>点击 [{scan_team}] 后点击 [关联或添加] 特征, 自动战斗时就会识别对应的角色。<br>如果不想管理 [角色特征], 可以直接使用 [{fixed_team}] 功能。</p>"
+msgstr "<p><b style=\"color: #d83b01;\">Nota:</b> Este panel <b style=\"color: #d83b01;\">NO</b> se actualiza ni sincroniza automáticamente en tiempo real al entrar en combate o cambiar la alineación.<br>Es un panel de herramientas para asociar o agregar [Características de Personaje] a la base de datos.<br>Haz clic en [{scan_team}] y luego en [Asociar o Agregar] característica para que el combate automático reconozca a los personajes correspondientes.<br>Si no deseas gestionar las [Características de Personaje], puedes usar directamente la función [{fixed_team}].</p>"
 
-msgid "<p>用于配置并保存常用的 4 人队伍阵容与出招表, 修改后立即生效。<br>点击 <b style=\"color: #0078d7;\">{apply_preset}</b> 可一键更新应用方案中各角色的出招表 (未选择出招表则保持原配置不变)。<br>开启 <b style=\"color: #0078d7;\">{fixed_preset}</b> 后自动战斗将直接采用此阵容, 无需等待特征识别 (未录入特征的角色亦可直接战斗)。<br>点击 <b style=\"color: #0078d7;\">{fill_scan}</b> 可将上方特征扫描识别出的队伍角色快速填入当前方案。</p>"
-msgstr "<p>Configura y guarda alineaciones y combos de equipo de 4 personajes, con efecto inmediato tras su modificación.<br>Haz clic en <b style=\"color: #0078d7;\">{apply_preset}</b> para aplicar los combos de cada personaje en este ajuste (los espacios sin combo seleccionado mantendrán la configuración original).<br>Activa <b style=\"color: #0078d7;\">{fixed_preset}</b> para que el combate automático adopte directamente este equipo sin esperar al reconocimiento de características (los personajes sin características registradas pueden combatir directamente).<br>Haz clic en <b style=\"color: #0078d7;\">{fill_scan}</b> para rellenar rápidamente en el ajuste actual los personajes reconocidos en el escaneo superior.</p>"
+msgid "<p>用于配置并保存常用的 4 人队伍阵容与出招表, 修改后立即生效。<br>方案中的 1~4 号位仅用于 [{fixed_preset}] 功能; 已绑定特征的角色放在哪个号位都可以, 不影响识别。<br>点击 [{apply_preset}] 可一键更新应用方案中各角色的出招表 (未选择出招表则保持原配置不变)。<br>开启 [{fixed_preset}] 后自动战斗将直接采用此阵容, 无需等待特征识别 (未录入特征的角色亦可直接战斗)。<br>点击 [{fill_scan}] 可将上方特征扫描识别出的队伍角色快速填入当前方案。</p>"
+msgstr "<p>Configura y guarda alineaciones y combos de equipo de 4 personajes, con efecto inmediato tras su modificación.<br>Las posiciones 1–4 de este ajuste solo se usan para la función [{fixed_preset}]. Si un personaje ya tiene una característica vinculada, puede ocupar cualquier posición sin afectar al reconocimiento.<br>Haz clic en [{apply_preset}] para aplicar los combos de cada personaje en este ajuste (los espacios sin combo seleccionado mantendrán la configuración original).<br>Activa [{fixed_preset}] para que el combate automático adopte directamente este equipo sin esperar al reconocimiento de características (los personajes sin características registradas pueden combatir directamente).<br>Haz clic en [{fill_scan}] para rellenar rápidamente en el ajuste actual los personajes reconocidos en el escaneo superior.</p>"
 
-msgid "OpenVINO 单次推理超时，已自动关闭目标检测；重启程序后会重新尝试启用。"
-msgstr "Se agotó el tiempo de inferencia única de OpenVINO, la detección de objetivos se ha desactivado automáticamente. Se intentará volver a activar al reiniciar el programa."
+#, python-brace-format
+msgid "OpenVINO 检测器 {model} 推理超时, 已自动停用。重启程序后将重新尝试启用。"
+msgstr "El detector {model} de OpenVINO se desactivó al agotarse el tiempo de inferencia. Se intentará activarlo de nuevo al reiniciar la aplicación."
 
 msgid "批量删除"
 msgstr "Eliminación masiva"
@@ -1305,8 +1313,8 @@ msgstr "Personaje"
 msgid "指令"
 msgstr "Comando"
 
-msgid "请先应用外置代码更改后再运行测试."
-msgstr "Por favor, aplique los cambios del código externo antes de ejecutar la prueba."
+msgid "请先应用更改后再运行测试."
+msgstr "Aplique los cambios antes de ejecutar la prueba."
 
 msgid "角色工具任务未注册"
 msgstr "La tarea de herramientas de personagem no está registrada"
@@ -1551,3 +1559,291 @@ msgstr "Guitarra"
 
 msgid "选择与游戏当前演奏界面一致的乐器"
 msgstr "Elige el instrumento del juego"
+
+msgid "文件列表已变化, 无法自动更新, 请重新导入."
+msgstr "La lista de archivos ha cambiado. Vuelve a importar el paquete."
+
+msgid "本地源码已修改, 已跳过自动更新."
+msgstr "El código local fue modificado. Se omitió la actualización automática."
+
+msgid "本地安装文件缺失, 请重新导入."
+msgstr "Faltan archivos instalados. Vuelve a importar el paquete."
+
+msgid "无法读取工坊安装记录, 请检查 workshop_installs.json."
+msgstr "No se puede leer el registro de instalaciones. Revisa workshop_installs.json."
+
+msgid "下载的方案与更新信息不一致, 请刷新工坊后重试."
+msgstr "El paquete descargado no coincide con la actualización. Actualiza el taller e inténtalo de nuevo."
+
+msgid "一鍵更新"
+msgstr "Actualizar"
+
+msgid "更新"
+msgstr "Actualizar"
+
+msgid "更新到 {}"
+msgstr "Actualizar a {}"
+
+msgid "已是最新"
+msgstr "Actualizado"
+
+msgid "正在更新出招表..."
+msgstr "Actualizando combos..."
+
+msgid "已更新 {} 份方案, {} 项失败"
+msgstr "{} paquetes actualizados, {} fallidos"
+
+msgid "更新失败"
+msgstr "Error al actualizar"
+
+msgid "请等待当前导入或导出完成后再更新."
+msgstr "Espera a que termine la importación o exportación actual antes de actualizar."
+
+msgid "加载失败"
+msgstr "Error al cargar"
+
+msgid "方案"
+msgstr "Preset"
+
+msgid "重命名"
+msgstr "Renombrar"
+
+msgid ""
+"角色: {character}\n"
+"出招表: {combo}\n"
+"出错位置: {location}\n"
+"{error_type}: {detail}\n"
+"可能与接口或依赖不兼容, 请至工坊更新方案或将此信息反馈给方案作者."
+msgstr ""
+"Personaje: {character}\n"
+"Lista de combos: {combo}\n"
+"Ubicación del error: {location}\n"
+"{error_type}: {detail}\n"
+"Puede haber una incompatibilidad de API o dependencias. Actualiza el preset en el Taller o envía esta información a su autor."
+
+msgid "找不到模块加载器"
+msgstr "No se encontró el cargador del módulo"
+
+msgid "外置角色模块必须且只能定义一个 BaseChar 子类"
+msgstr "El módulo de personaje externo debe definir exactamente una subclase de BaseChar"
+
+msgid "角色实现标识重复: {impl_id}"
+msgstr "Identificador de implementación de personaje duplicado: {impl_id}"
+
+msgid "本次仅刷所选类型及其目标; 成功结束后才按循环模式更新下次目标。"
+msgstr "Esta ejecución solo farmea el tipo y objetivo seleccionados. El modo de ciclo actualiza el objetivo de la próxima ejecución tras finalizar con éxito."
+
+msgid "每次日常仅刷当前目标, 本次不在多个目标间分配体力。\n停用: 下次仍刷当前目标。\n自动循环序号/目标: 成功结束后切到同类型的下一个序号或奖励目标, 末项后回到首项。\n自定义循环: 成功结束后按下方序列更新下次目标; 失败或跳过时不切换。"
+msgstr "Cada ejecución diaria farmea solo el objetivo actual, sin repartir energía entre varios objetivos.\nDesactivado: mantener el objetivo actual para la próxima ejecución.\nCiclo automático de números/objetivos: tras el éxito, pasar al siguiente número u objetivo de recompensa del mismo tipo; después del último, volver al primero.\nCiclo personalizado: tras el éxito, actualizar el objetivo de la próxima ejecución según la lista inferior. Los fallos y las omisiones no avanzan el ciclo."
+
+msgid "按列表顺序轮换, 末项后回到首项; 每次日常只刷一个目标, 下次运行才刷下一个。\n数字是副本序号, 不是次数; 例如「异能升级材料: 1」表示该类型的第1项。\n首次仍刷上方当前目标; 若其不在序列中, 成功后将下次目标设为序列首项; 空序列不切换。"
+msgstr "Rotar en el orden de la lista y volver al principio tras el último elemento. Cada ejecución diaria farmea un solo objetivo; el siguiente se farmea en la próxima ejecución.\nLos números son índices de mazmorra, no cantidades de ejecuciones. Por ejemplo, Materiales de mejora de habilidad: 1 indica la primera mazmorra de ese tipo.\nLa primera ejecución usa el objetivo actual de arriba. Si no está en la lista, al finalizar con éxito se selecciona el primer elemento para la próxima ejecución. Una lista vacía no cambia el objetivo."
+
+#, python-brace-format
+msgid "按今日累计消耗计算, 扣除已消耗体力; 每份奖励{cost}体力, 剩余目标向上取整。\n今日已消耗180体力或活跃度达100时跳过; 体力不足时仅刷可领取的次数。"
+msgstr "Objetivo de gasto total de energía de hoy, menos la energía ya gastada. Cada recompensa cuesta {cost}; el objetivo restante se redondea hacia arriba.\nSe omite si ya se han gastado 180 de energía hoy o la actividad llega a 100. Si falta energía, solo se reclaman las recompensas posibles."
+
+msgid "筛选"
+msgstr "Filtros"
+
+msgid "阵容关键词"
+msgstr "Palabras clave del equipo"
+
+msgid "输入关键词后按 Enter 添加"
+msgstr "Escribe una palabra clave y pulsa Enter"
+
+msgid "移除关键词 {}"
+msgstr "Quitar palabra clave {}"
+
+msgid "展开筛选"
+msgstr "Mostrar filtros"
+
+msgid "收起筛选"
+msgstr "Ocultar filtros"
+
+msgid "清空筛选"
+msgstr "Limpiar filtros"
+
+#, python-brace-format
+msgid "已安装: {installed}\n最新版本: {latest}"
+msgstr "Versión instalada: {installed}\nÚltima versión: {latest}"
+
+#, python-brace-format
+msgid "显示 {} / {} 个方案"
+msgstr "Mostrando {} / {} paquetes"
+
+msgid "没有匹配的方案"
+msgstr "No hay paquetes coincidentes"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "异象巡礼"
+msgstr "Peregrinación de anomalías"
+
+msgid "按目标清单顺序进行异象巡礼"
+msgstr "Completa la peregrinación de anomalías siguiendo el orden de la lista de objetivos"
+
+msgid "目标"
+msgstr "Objetivos"
+
+msgid "轮换起始日期"
+msgstr "Fecha de inicio de la rotación"
+
+msgid "按清单顺序循环, 末项后回到首项; 重复选择表示重复挑战同一目标"
+msgstr "Recorre la lista en orden y vuelve al primer elemento después del último. Selecciona un objetivo varias veces para repetir el desafío."
+
+msgid "可选, 格式 YYYY-MM-DD。起始日期所在周为第一周, 每逢周一按清单推进3项。本周已领取次数也计入进度。留空则每次从清单首项开始循环。"
+msgstr "Opcional, en formato YYYY-MM-DD. La semana de la fecha de inicio es la primera. A partir de entonces, la lista avanza tres posiciones cada lunes y tiene en cuenta las recompensas ya reclamadas esta semana. Déjalo vacío para empezar por el primer elemento en cada ejecución."
+
+msgid "每周开始运行日"
+msgstr "Día de inicio semanal"
+
+msgid "仅在所选星期至周日运行, 本周更早的日期会跳过。"
+msgstr "Ejecuta la tarea desde el día elegido hasta el domingo. Se omiten los días anteriores de la semana."
+
+msgid "周一"
+msgstr "Lunes"
+
+msgid "周二"
+msgstr "Martes"
+
+msgid "周三"
+msgstr "Miércoles"
+
+msgid "周四"
+msgstr "Jueves"
+
+msgid "周五"
+msgstr "Viernes"
+
+msgid "周六"
+msgstr "Sábado"
+
+msgid "周日"
+msgstr "Domingo"
+
+
+msgid "Close"
+msgstr "Cerrar"
+
+
+msgid "Drag to reorder"
+msgstr "Arrastrar para reordenar"
+
+
+msgid "Failed"
+msgstr "Fallido"
+
+
+msgid "Include in this daily routine"
+msgstr "Incluir en esta rutina diaria"
+
+
+msgid "Name"
+msgstr "Nombre"
+
+
+msgid "No tasks available."
+msgstr "No hay tareas disponibles."
+
+
+msgid "Pause"
+msgstr "Pausar"
+
+
+msgid "Paused"
+msgstr "En pausa"
+
+
+msgid "Pending"
+msgstr "Pendiente"
+
+
+msgid "Queued"
+msgstr "En cola"
+
+
+msgid "Reset"
+msgstr "Restablecer"
+
+
+msgid "Resume"
+msgstr "Reanudar"
+
+
+msgid "Routine settings"
+msgstr "Ajustes de la rutina"
+
+
+msgid "Run info"
+msgstr "Información de ejecución"
+
+
+msgid "Running"
+msgstr "En ejecución"
+
+
+msgid "Select a task to see its settings."
+msgstr "Selecciona una tarea para ver sus ajustes."
+
+
+msgid "Skipped"
+msgstr "Omitido"
+
+
+msgid "Start"
+msgstr "Iniciar"
+
+
+msgid "Stop"
+msgstr "Detener"
+
+
+msgid "Succeeded"
+msgstr "Completado"
+
+
+msgid "Task settings"
+msgstr "Ajustes de la tarea"
+
+
+msgid "Value"
+msgstr "Valor"
+
+
+msgid "检测到该方案包含外置代码, 是否同时删除对应的代码文件?"
+msgstr ""
+"Se detectó que este ajuste preestablecido contiene código externo. ¿Desea "
+"eliminar también los archivos de código correspondientes?"
+
+
+msgid "角色列表"
+msgstr "Personajes"
+
+msgid "音轨"
+msgstr "Pistas"
+
+msgid "已选音轨"
+msgstr "Pistas seleccionadas"
+
+msgid "选中音符"
+msgstr "Notas seleccionadas"
+
+msgid "体力本"
+msgstr "Energía"
+
+msgid "允许约会目标兜底"
+msgstr "Permitir objetivo alternativo"
+
+msgid "支持正则表达式匹配目标名称, 留空时选择顶部可选目标"
+msgstr "Admite expresiones regulares en el nombre; vacío selecciona el primer objetivo disponible."
+
+msgid "指定目标找不到或不可用时, 尝试选择顶部可选目标"
+msgstr "Si no se encuentra el objetivo indicado o no está disponible, intenta seleccionar el primer objetivo disponible."
+
+msgid "领奖失败时留在副本"
+msgstr "Quedarse en la mazmorra si falla la recogida de recompensas"
+
+msgid "领奖失败时停留在副本并通知"
+msgstr "Si falla la recogida de recompensas, quedarse en la mazmorra y avisar."

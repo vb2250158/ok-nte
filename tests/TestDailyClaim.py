@@ -7,6 +7,8 @@ from src.tasks.daily.DailyClaimTask import DailyClaimTask
 class TestDailyClaim(unittest.TestCase):
     def task(self, missions, rewards):
         task = object.__new__(DailyClaimTask)
+        task.is_in_team = Mock(return_value=True)
+        task.ensure_main = Mock()
         task.log_info = Mock()
         task.log_error = Mock()
         task.open_activity_panel = Mock(return_value=True)

@@ -1,4 +1,9 @@
-from ok import CannotFindException, TaskDisabledException, find_color_rectangles
+from ok import (
+    CannotFindException,
+    TaskDisabledException,
+    WaitFailedException,
+    find_color_rectangles,
+)
 
 from src import text_white_color
 from src.Labels import Labels
@@ -58,9 +63,14 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
                 self.CONF_CLAIM_BATTLE_PASS: self.inspect_cycle_status,
             }
         for key, task in tasks.items():
-            self.ensure_main()
-            if self.config.get(key, True):
+            if not self.config.get(key, True):
+                continue
+            self.ensure_main(check_exit=True)
+            try:
                 results.append(task())
+            except (CannotFindException, WaitFailedException) as error:
+                self.log_error(f"领取失败: {key}", error)
+                results.append(False)
 
         return all(result is not False for result in results)
 

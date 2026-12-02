@@ -14,24 +14,36 @@ class Position_6_panels__3_esc:
 class Position_6_panels__2_f1__6_domain:
     arc = ScreenRatio(0.417969, 0.151389)
     console = ScreenRatio(0.543359, 0.151389)
-    entry = ScreenRatio(0.055859, 0.491667)
+    entry = ScreenRatio(0.055469, 0.5625)
     exp = ScreenRatio(0.171094, 0.15)
-    goto = ScreenRatio(0.916406, 0.334028)
+    goto = ScreenRatio(0.916797, 0.290972)
     hunter = ScreenRatio(0.913281, 0.151389)
+    pilgrimage = ScreenRatio(0.664063, 0.152778)
     scroll_area = ScreenRatio(0.419922, 0.415278, 0.494141, 0.680556)
-    search_area = ScreenRatio(0.679297, 0.269444, 0.735547, 0.809722)
+    search_area = ScreenRatio(0.679297, 0.211111, 0.735547, 0.809722)
     skill = ScreenRatio(0.294922, 0.152778)
 
     def __init__(self, parent):
         self._parent = parent
 
 
+class Position_6_panels__2_f1__6_hunter:
+    goto = ScreenRatio(0.857812, 0.274306)
+    scroll_area = ScreenRatio(0.124219, 0.529861, 0.220703, 0.801389)
+    search_area = ScreenRatio(0.453906, 0.223611, 0.516016, 0.877083)
+
+    def __init__(self, parent):
+        self._parent = parent
+
+
 class Position_6_panels__2_f1:
-    activity = ScreenRatio(0.055078, 0.383333)
+    activity = ScreenRatio(0.055469, 0.30625)
+    entry_area = ScreenRatio(0.031641, 0.129861, 0.080469, 0.874306)
 
     def __init__(self, parent):
         self._parent = parent
         self.domain = Position_6_panels__2_f1__6_domain(parent)
+        self.hunter = Position_6_panels__2_f1__6_hunter(parent)
 
 
 class Position_6_panels__2_f2:
@@ -51,7 +63,6 @@ class Position_6_panels__2_f5:
 
 
 class Position_6_panels:
-
     def __init__(self, parent):
         self._parent = parent
         self.esc = Position_6_panels__3_esc(parent)

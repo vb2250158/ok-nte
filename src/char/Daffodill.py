@@ -1,7 +1,5 @@
 from src.char.BaseChar import BaseChar
 from src.combat.planner import (
-    ActionIntent,
-    CombatContext,
     FieldClaim,
 )
 
@@ -21,20 +19,25 @@ class Daffodill(BaseChar):
     element = BaseChar.ElementType.PURPLE
     ULT_BURST_DURATION = 1.5
 
-    def combat_plan(self, context: CombatContext):
-        ultimate = self.click_ultimate_action()
-        skill = self.click_skill_action()
-        claims = self.set_claims()
+    def combat_plan(self):
+        plan = self.plan()
+        self.register_ultimate(plan)
+        self.register_skill(plan)
+        if self.ultimate_available():
+            from src.char.Zankou import Zankou
 
-        def entry():
-            if (yield ultimate):
-                self._perform_burst(context, skill)
-                return
-            yield skill
+            if self.get_teammate_by_class(Zankou)[0] is not None:
+                plan.add(FieldClaim.high(reason="Daffodill ultimate ready with Zankou teammate"))
+        plan.entry = self.perform_entry
+        return plan
 
-        return self.plan(ultimate, skill, claims=claims, entry=entry)
+    def perform_entry(self):
+        if self.click_ultimate():
+            self._perform_burst()
+            return
+        self.click_skill()
 
-    def _perform_burst(self, context: CombatContext, skill: ActionIntent):
+    def _perform_burst(self):
         """Burst damage window after a successful Q (patterned on Chiz.perform_in_ult).
 
         - Attack continuously and probe whether E is available.
@@ -43,24 +46,13 @@ class Daffodill(BaseChar):
         - The loop is time-boxed by ``ULT_BURST_DURATION``.
         """
         self.logger.info("burst start")
-        deadline = self.now() + self.ULT_BURST_DURATION
+        timer = self.clock.timer(timeout=self.ULT_BURST_DURATION)
         skill_used = False
 
-        while self.now() < deadline:
-            if not skill_used and context.is_action_allowed(self, skill):
+        while not timer.expired():
+            if not skill_used:
                 skill_used = self.click_skill()
             self.normal_attack()
             self.sleep(0.2)
 
         self.logger.info(f"burst end (skill used={skill_used})")
-
-    def set_claims(self):
-        claims = []
-        if self.ultimate_available():
-            from src.char.Zankou import Zankou
-
-            if self.get_teammate_by_class(Zankou)[0] is not None:
-                claims.append(
-                    FieldClaim.high(reason="Daffodill ultimate ready with Zankou teammate")
-                )
-        return claims

@@ -14,6 +14,10 @@ English | [简体中文](README.md)
   </p>
 
   <p>
+    <a href="https://github.com/zzstar101/awesome-nte"><img src="https://raw.githubusercontent.com/zzstar101/awesome-nte/main/assets/badge-listed.svg" alt="Listed in Awesome NTE"></a>
+  </p>
+
+  <p>
     <a href="docs/en/getting-started/installation.md">📥 Latest release</a> ·
     <a href="docs/en/index.md">📖 Documentation</a> ·
     <a href="docs/en/guides/quick-start.md">🚀 Quick start</a> ·
@@ -90,7 +94,7 @@ For source setup and detailed installation steps, see the [installation guide](d
 
 ## 💬 Community
 
-- **Discord**: [https://discord.gg/vVyCatEBgA](https://discord.gg/vVyCatEBgA)
+- **Discord**: [Join](https://discord.gg/vVyCatEBgA)
 
 ## 🔗 Projects developed using [ok-script](https://github.com/ok-oldking/ok-script)
 

@@ -19,6 +19,19 @@ class NativeBudgetLimitTests(unittest.TestCase):
         task.resolve_stamina_target=MethodType(AnomalyHunter.resolve_stamina_target,task)
         return task
 
+    def test_reserved_target_maps_to_exact_current_template_without_fallback(self):
+        from unittest.mock import patch
+        task = object.__new__(NaturalStaminaContinuation)
+        target = task.TARGET_CHARGING_KNIGHT_SPARK_PLUG
+        with patch("src.tasks.daily.NaturalStaminaContinuation.WORLDBOSS_ITEM.list_names", return_value=("Other", target)):
+            self.assertEqual(task.normalize_target("无首铁驭"), target)
+            self.assertEqual(task.normalize_target(target), target)
+            with self.assertRaisesRegex(ValueError, "contract_invalid"):
+                task.normalize_target("Other")
+        with patch("src.tasks.daily.NaturalStaminaContinuation.WORLDBOSS_ITEM.list_names", return_value=("Other",)):
+            with self.assertRaisesRegex(ValueError, "template_unavailable"):
+                task.normalize_target("无首铁驭")
+
     def test_original_threshold_semantics_remain_explicit(self):
         task=self.hunter(limit=False)
         self.assertTrue(task.do_run())

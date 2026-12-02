@@ -1,14 +1,15 @@
-import time
-from enum import IntFlag, StrEnum, auto
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from enum import Enum, IntFlag, StrEnum, auto
+from typing import TYPE_CHECKING, Callable, Concatenate
 
 from ok import Logger
+from typing_extensions import deprecated
 
 from src import text_white_color
 from src.combat.planner import (
-    ActionExecutor,
     ActionIntent,
     ActionPredicate,
+    ActionResult,
     CombatContext,
     CombatPlan,
     FieldClaim,
@@ -16,13 +17,38 @@ from src.combat.planner import (
     RoleProfile,
     SwitchInGuard,
 )
+from src.combat.planner.compatibility import (
+    _BoundAction,
+    adapt_character_hooks,
+    custom_action,
+    legacy_context_hook,
+    native_action,
+)
 from src.Labels import Labels
+from src.utils import clock
 from src.utils import game_filters as gf
 
 if TYPE_CHECKING:
     from src.combat.BaseCombatTask import BaseCombatTask
 
 SKILL_TIME_OUT = 15
+
+
+class _AvailableActionStatus(Enum):
+    CONTINUE = auto()
+    UNAVAILABLE = auto()
+    RELEASED = auto()
+    ANIMATION = auto()
+    TIMEOUT = auto()
+
+
+@dataclass(slots=True)
+class _AvailableActionResult:
+    sent: bool = False
+    action_time: clock.TimePoint = clock.UNSET
+    animation_start: clock.TimePoint = clock.UNSET
+    status: _AvailableActionStatus = _AvailableActionStatus.UNAVAILABLE
+    timed_out: bool = False
 
 
 class Element(StrEnum):
@@ -49,6 +75,8 @@ class BaseChar:
         ALL = COMBAT | SOUND
 
     ElementType = Element
+    clock = clock
+    _combat_context: CombatContext | None = None
     INTRO_MOTION_FREEZE_DURATION = 1.5
     en_name = ""
     cn_name = ""
@@ -56,6 +84,7 @@ class BaseChar:
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
+        adapt_character_hooks(cls)
         cls.en_name = cls.__dict__.get("en_name", "") or cls.__name__
         cls.cn_name = cls.__dict__.get("cn_name", "") or cls.en_name
 
@@ -72,30 +101,30 @@ class BaseChar:
         self.char_id = char_id
         self.impl_id = ""
         self.index = index
-        self.last_switch_time = -1
-        self.last_ultimate_time = -1
+        self.last_switch_time = self.clock.UNSET
+        self.last_ultimate_time = self.clock.UNSET
         self.has_intro = False
         self.is_current_char = False
         self._ultimate_available = False
         self._skill_available = False
-        self.last_perform = 0
-        self.last_skill_time = -1
-        self.last_outro_time = -1
+        self.last_perform = self.clock.UNSET
+        self.last_skill_time = self.clock.UNSET
+        self.last_outro_time = self.clock.UNSET
         self.confidence = confidence
         self.logger = Logger.get_logger(self.name)
-        self.cycle_start_time = 0.0
+        self.cycle_start_time = self.clock.UNSET
         self.element = type(self).element
         self.planner_handles_arc = False
         self.is_dead = False
 
     def cycle_start(self):
-        self.cycle_start_time = time.time()
+        self.cycle_start_time = self.clock.now()
 
     def cycle_sleep(self, duration=0.1):
-        to_sleep = duration - (time.time() - self.cycle_start_time)
+        to_sleep = duration - (self.clock.now() - self.cycle_start_time)
         if to_sleep > 0.05:
             self.check_combat()
-        self.sleep(duration - (time.time() - self.cycle_start_time))
+        self.sleep(duration - (self.clock.now() - self.cycle_start_time))
 
     def skip_combat_check(self):
         """是否在某些操作中跳过战斗状态检查。
@@ -137,9 +166,13 @@ class BaseChar:
             return self.name == other.name and self.index == other.index
         return False
 
+    @property
+    def ultimate_freeze_wait(self) -> None | float:
+        return None
+
     def perform(self):
         """执行当前角色的主要战斗行动序列。"""
-        self.last_perform = time.time()
+        self.last_perform = self.clock.now()
         self.task.record_first_engage(self)
         if self.has_intro:
             self.add_intro_motion_freeze(self.last_perform)
@@ -195,14 +228,11 @@ class BaseChar:
         return self.task.send_key
 
     def describe_role(self):
-        return RoleProfile(
-            role=Planner.Role.SUB_DPS,
-            field_preference=Planner.FieldPreference.SUB_DPS,
-        )
+        return RoleProfile(role=Planner.Role.SUB_DPS)
 
+    @legacy_context_hook
     def switch_in_guard(
         self,
-        context: CombatContext,
         from_char: "BaseChar",
         has_intro: bool,
     ) -> SwitchInGuard:
@@ -214,7 +244,8 @@ class BaseChar:
 
         return SwitchInGuard.allow()
 
-    def combat_plan(self, context: CombatContext) -> CombatPlan:
+    @legacy_context_hook
+    def combat_plan(self) -> CombatPlan:
         """声明角色交给 planner 的完整战斗计划。
 
         `CombatPlan.actions` 表达“进场后有哪些 planner 可见动作”，用于评分、
@@ -225,21 +256,19 @@ class BaseChar:
             - 这里只创建 plan，不要在创建 plan 时发送输入或发布一次性请求。
             - 普通进场默认按 actions 声明顺序尝试 allowed action。
             - 切人评分会从该角色 ready actions 中挑最高分 action 代表角色参赛。
-            - 复杂角色可传入 entry generator，用普通 Python 控制动作之间的分支。
-
-        Args:
-            context: planner 上下文，仅用于查询，不应用来发布一次性请求。
+            - 复杂角色可传入普通 entry 方法或 generator, 用 Python 控制出招分支。
 
         Returns:
             `CombatPlan`。
         """
 
-        return self.plan(
-            self.click_ultimate_action("base_ultimate"),
-            self.click_skill_action("base_skill"),
-        )
+        plan = self.plan()
+        self.register_ultimate(plan, name="base_ultimate")
+        self.register_skill(plan, name="base_skill")
+        return plan
 
-    def combat_policies(self, context: CombatContext) -> None:
+    @legacy_context_hook
+    def combat_policies(self) -> None:
         """声明随队伍生命周期生效的 planner 策略。
 
         这里适合发布常驻 reservation 这类长期策略。普通角色通常不需要覆盖。
@@ -248,11 +277,19 @@ class BaseChar:
         planner reset 当前队伍后会调用此方法。适合发布由队伍组成决定的长期规则，
         不适合发布“本次 Q/E 成功后才出现”的临时窗口。
 
-        Args:
-            context: 可用于 `reserve_actions()` 等长期策略发布。
+        通过 self.combat_context 发布长期策略。
         """
 
         return None
+
+    @property
+    def combat_context(self) -> CombatContext:
+        """返回当前规划、策略或执行阶段的上下文, 无需在角色方法间传递。"""
+
+        if self._combat_context is None:
+            raise RuntimeError("combat_context requires an active planner cycle")
+        self._combat_context._planner._validate_context(self._combat_context)
+        return self._combat_context
 
     def plan(
         self,
@@ -260,10 +297,13 @@ class BaseChar:
         claims: list[FieldClaim] | tuple[FieldClaim, ...] | None = None,
         entry=None,
     ) -> CombatPlan:
-        """创建角色 `CombatPlan`，并过滤空动作。
+        """创建角色 `CombatPlan`, 并过滤空动作。
 
         用法:
             return self.plan(action_or_none, claims=[claim], entry=entry)
+
+        也可以先创建空 plan, 用 self.register_skill(plan, ...) 登记动作,
+        用 plan.add(claim) 声明入场诉求, 设置 plan.entry 后直接返回 plan。
         """
 
         return CombatPlan(
@@ -272,6 +312,95 @@ class BaseChar:
             entry=entry,
         )
 
+    def register_skill(
+        self,
+        plan: CombatPlan,
+        *,
+        name: str | None = None,
+        tags: set[Planner.ActionTag] | None = None,
+        add_tags: set[Planner.ActionTag] | Planner.ActionTag | None = None,
+        reason: str = "skill action available",
+        can_execute: Callable[[], bool] | None = None,
+        priority_ready: Callable[[], bool] | None = None,
+    ) -> None:
+        """登记 E 的槽位、默认标签和就绪检查, 不执行或返回动作。
+
+        tags 替换默认 SKILL_ACTION, add_tags 追加标签。每次执行均检查技能
+        可用性和 can_execute; priority_ready 仅影响切人评分, 默认检查技能就绪。
+        实际释放参数直接传给 click_skill()。
+        """
+
+        condition = can_execute
+        plan.register(
+            self.click_skill,
+            name=name or f"{self}_skill",
+            slot=Planner.ActionSlot.SKILL,
+            tags={Planner.ActionTag.SKILL_ACTION} if tags is None else tags,
+            add_tags=add_tags,
+            reason=reason,
+            can_execute=lambda: self.skill_available() and (condition is None or condition()),
+            priority_ready=priority_ready,
+        )
+
+    def register_ultimate(
+        self,
+        plan: CombatPlan,
+        *,
+        name: str | None = None,
+        tags: set[Planner.ActionTag] | None = None,
+        add_tags: set[Planner.ActionTag] | Planner.ActionTag | None = None,
+        reason: str = "ultimate action available",
+        can_execute: Callable[[], bool] | None = None,
+        priority_ready: Callable[[], bool] | None = None,
+    ) -> None:
+        """登记 Q 的槽位、默认标签和就绪检查, 不执行或返回动作。
+
+        tags 替换默认 ULTIMATE_ACTION, add_tags 追加标签。每次执行均检查
+        终结技可用性和 can_execute; priority_ready 默认检查终结技就绪。
+        实际释放参数直接传给 click_ultimate()。
+        """
+
+        condition = can_execute
+        plan.register(
+            self.click_ultimate,
+            name=name or f"{self}_ultimate",
+            slot=Planner.ActionSlot.ULTIMATE,
+            tags={Planner.ActionTag.ULTIMATE_ACTION} if tags is None else tags,
+            add_tags=add_tags,
+            reason=reason,
+            can_execute=lambda: self.ultimate_available() and (condition is None or condition()),
+            priority_ready=priority_ready,
+        )
+
+    def register_arc(
+        self,
+        plan: CombatPlan,
+        *,
+        name: str | None = None,
+        tags: set[Planner.ActionTag] | None = None,
+        add_tags: set[Planner.ActionTag] | Planner.ActionTag | None = None,
+        reason: str = "arc action available",
+        can_execute: Callable[[], bool] | None = None,
+        priority_ready: Callable[[], bool] | None = None,
+    ) -> None:
+        """登记弧盘的槽位和默认 ARC_ACTION 标签, 默认不因弧盘主动切人。
+
+        tags 替换默认标签, add_tags 追加标签。priority_ready 仅影响切人评分;
+        已在场时仍可执行弧盘。实际释放参数直接传给 click_arc()。
+        """
+
+        plan.register(
+            self.click_arc,
+            name=name or f"{self}_arc",
+            slot=Planner.ActionSlot.ARC,
+            tags={Planner.ActionTag.ARC_ACTION} if tags is None else tags,
+            add_tags=add_tags,
+            reason=reason,
+            can_execute=can_execute,
+            priority_ready=priority_ready or (lambda: False),
+        )
+
+    @deprecated("Use self.register_arc(plan, ...)", category=None)
     def click_arc_action(
         self,
         name: str | None = None,
@@ -294,185 +423,183 @@ class BaseChar:
             `ActionIntent`。
         """
 
-        name = name or f"{self.__str__()}_arc"
-        tags = set(tags) if tags else {Planner.ActionTag.ARC_ACTION}
-        if add_tags:
-            if isinstance(add_tags, (set, list, tuple)):
-                tags.update(add_tags)
-            else:
-                tags.add(add_tags)
-
-        return self.planner_action(
-            tags=tags,
+        action = native_action(
+            self.click_arc,
+            name=name or f"{self}_arc",
+            tags=tags or {Planner.ActionTag.ARC_ACTION},
+            add_tags=add_tags,
             slot=Planner.ActionSlot.ARC,
-            execute=lambda context: self.click_arc(),
-            name=name,
             reason=reason,
             can_execute=can_execute,
             priority_ready=priority_ready or (lambda _: False),
         )
+        return action
 
+    @deprecated("Use self.register_ultimate(plan, ...)", category=None)
     def click_ultimate_action(
         self,
+        plan: CombatPlan | None = None,
+        *,
         name: str | None = None,
         tags: set[Planner.ActionTag] | None = None,
         add_tags: set[Planner.ActionTag] | Planner.ActionTag | None = None,
         reason: str = "ultimate action available",
-        can_execute=None,
-        send_click: bool = True,
-        wait_if_no_cd: float = 0,
+        can_execute: ActionPredicate | None = None,
     ):
-        """创建一个 Q 动作声明。
+        """创建一个 Q 动作声明, 可选择加入指定计划。
 
         Args:
-            name: 动作名; 默认 `"{角色名}_ultimate"`, 用于日志和 planner 精确匹配。
-            tags: 替换默认动作标签; 默认为 `{Planner.ActionTag.ULTIMATE_ACTION}`。
+            plan: 要加入的计划。传入时自动追加动作; 不传时只创建动作声明。
+            name: 动作名; 默认 "{角色名}_ultimate", 用于日志和 planner 精确匹配。
+            tags: 替换默认动作标签; 默认为 {Planner.ActionTag.ULTIMATE_ACTION}。
             add_tags: 在最终标签上追加一个或多个标签。
             reason: planner 选择或执行此动作时使用的说明。
-            can_execute: 接收 planner context 的额外条件; 返回 False 时禁止执行。
+            can_execute: 接收 CombatContext 的额外条件; 返回 False 时禁止执行。
                 终结技本身不可用时, 动作仍会被禁止。
-            send_click: 传给 `click_ultimate`; 为 True 时在终结技动画期间发送普通点击。
-            wait_if_no_cd: 传给 `click_ultimate`; 冷却尚未完成时最多等待的秒数。
+
+        Returns:
+            保留 click_ultimate 参数提示的动作声明。直接 yield ultimate 使用已有参数;
+            yield ultimate(send_click=False) 为本次释放指定参数。
 
         Behavior:
-            - 自动设置 `slot=Planner.ActionSlot.ULTIMATE`。
-            - `can_execute` 默认包含 `self.ultimate_available()`。
-            - `priority_ready` 自动使用 `self.ultimate_available()`。
-            - `send_click` 和 `wait_if_no_cd` 传给 `self.click_ultimate(...)`。
-            - `execute` 调用 `self.click_ultimate(...)`。
-            - planner 会自动用 `slot=ULTIMATE` 检查 reservation。
+            - 创建动作和绑定参数都不会发送输入, 动作交给 planner 后才执行。
+            - 自动设置 slot=Planner.ActionSlot.ULTIMATE。
+            - 执行前检查 ultimate_available() 和额外的 can_execute 条件。
+            - 切人评分使用 ultimate_available() 判断终结技是否就绪。
+            - planner 根据动作槽位和 reservation 检查是否允许释放。
+            - 固定执行 self.click_ultimate(...), 不接受 execute 替换。
+            - send_click、wait_if_no_cd 等释放参数写在返回动作的调用处,
+              含义及默认值见 click_ultimate()。
+
+        Examples:
+            ultimate = self.click_ultimate_action(plan)
+            yield ultimate(send_click=False)
         """
-
-        name = name or f"{self.__str__()}_ultimate"
-        tags = set(tags) if tags else {Planner.ActionTag.ULTIMATE_ACTION}
-        if add_tags:
-            if isinstance(add_tags, (set, list, tuple)):
-                tags.update(add_tags)
-            else:
-                tags.add(add_tags)
-
-        return self.planner_action(
-            tags=tags,
+        action = native_action(
+            self.click_ultimate,
+            name=name or f"{self}_ultimate",
+            tags=tags or {Planner.ActionTag.ULTIMATE_ACTION},
+            add_tags=add_tags,
             slot=Planner.ActionSlot.ULTIMATE,
-            execute=lambda context: self.click_ultimate(
-                send_click=send_click, wait_if_no_cd=wait_if_no_cd
-            ),
-            name=name,
             reason=reason,
-            can_execute=lambda context: (
-                self.ultimate_available() and (can_execute is None or can_execute(context))
-            ),
-            priority_ready=lambda _: self.ultimate_available(),
+            can_execute=can_execute,
+            availability=self.ultimate_available,
         )
+        if plan is not None:
+            plan.add(action)
+        return action
 
+    @deprecated("Use self.register_skill(plan, ...)", category=None)
     def click_skill_action(
         self,
+        plan: CombatPlan | None = None,
+        *,
         name: str | None = None,
         tags: set[Planner.ActionTag] | None = None,
         add_tags: set[Planner.ActionTag] | Planner.ActionTag | None = None,
         reason: str = "skill action available",
-        down_time: float = 0.01,
-        can_execute=None,
-        post_sleep: float = 0,
-        has_animation: bool = False,
-        send_click: bool = True,
-        time_out: float = 0,
+        can_execute: ActionPredicate | None = None,
     ):
-        """创建一个 E 动作声明。
+        """创建一个 E 动作声明, 可选择加入指定计划。
 
         Args:
-            name: 动作名; 默认 `"{角色名}_skill"`, 用于日志和 planner 精确匹配。
-            tags: 替换默认动作标签; 默认为 `{Planner.ActionTag.SKILL_ACTION}`。
+            plan: 要加入的计划。传入时自动追加动作; 不传时只创建动作声明。
+            name: 动作名; 默认 "{角色名}_skill", 用于日志和 planner 精确匹配。
+            tags: 替换默认动作标签; 默认为 {Planner.ActionTag.SKILL_ACTION}。
             add_tags: 在最终标签上追加一个或多个标签。
             reason: planner 选择或执行此动作时使用的说明。
-            can_execute: 接收 planner context 的额外条件; 返回 False 时禁止执行。
+            can_execute: 接收 CombatContext 的额外条件; 返回 False 时禁止执行。
                 技能本身不可用时, 动作仍会被禁止。
-            down_time: 传给 `click_skill`; 技能按键按下的持续秒数。
-            post_sleep: 传给 `click_skill`; 成功释放技能后额外等待的秒数。
-            has_animation: 传给 `click_skill`; 是否按带动画的技能处理。
-            send_click: 传给 `click_skill`; 是否在技能释放过程中发送普通点击。
-            time_out: 传给 `click_skill`; 等待技能释放的超时秒数。为 0 时使用内置默认值。
+
+        Returns:
+            保留 click_skill 参数提示的动作声明。直接 yield skill 使用已有参数;
+            yield skill(down_time=0.3) 为本次释放指定参数。
 
         Behavior:
-            - 自动设置 `slot=Planner.ActionSlot.SKILL`。
-            - `can_execute` 默认包含 `self.skill_available()`。
-            - `priority_ready` 自动使用 `self.skill_available()`。
-            - `execute` 调用 `self.click_skill(...)`。
-            - planner 会自动用 `slot=SKILL` 检查 reservation。
+            - 创建动作和绑定参数都不会发送输入, 动作交给 planner 后才执行。
+            - 自动设置 slot=Planner.ActionSlot.SKILL。
+            - 执行前检查 skill_available() 和额外的 can_execute 条件。
+            - 切人评分使用 skill_available() 判断技能是否就绪。
+            - planner 根据动作槽位和 reservation 检查是否允许释放。
+            - 固定执行 self.click_skill(...), 不接受 execute 替换。
+            - down_time 默认保持 0.01 秒, 其余释放参数沿用 click_skill() 的默认值。
+              释放参数写在返回动作的调用处, 含义见 click_skill()。
+            - 如果计划中的动作也应使用指定参数, 先绑定再加入计划。
+              plan.add() 只追加动作, 不会替换已经登记的版本。
+
+        Examples:
+            skill = self.click_skill_action()
+            skill = plan.add(skill(down_time=0.3, post_sleep=0.2))
+            yield skill
         """
-
-        name = name or f"{self.__str__()}_skill"
-        tags = set(tags) if tags else {Planner.ActionTag.SKILL_ACTION}
-        if add_tags:
-            if isinstance(add_tags, (set, list, tuple)):
-                tags.update(add_tags)
-            else:
-                tags.add(add_tags)
-
-        return self.planner_action(
-            tags=tags,
+        action = native_action(
+            self.click_skill,
+            name=name or f"{self}_skill",
+            tags=tags or {Planner.ActionTag.SKILL_ACTION},
+            add_tags=add_tags,
             slot=Planner.ActionSlot.SKILL,
-            execute=lambda context: self.click_skill(
-                down_time=down_time,
-                post_sleep=post_sleep,
-                has_animation=has_animation,
-                send_click=send_click,
-                time_out=time_out,
-            ),
-            name=name,
             reason=reason,
-            can_execute=lambda context: (
-                self.skill_available() and (can_execute is None or can_execute(context))
-            ),
-            priority_ready=lambda _: self.skill_available(),
+            can_execute=can_execute,
+            availability=self.skill_available,
+            down_time=0.01,
         )
+        if plan is not None:
+            plan.add(action)
+        return action
 
-    def planner_action(
+    @deprecated("Use plan.register(self.method, ...)", category=None)
+    def planner_action[**P](
         self,
         tags: set[Planner.ActionTag] | Planner.ActionTag,
-        execute: ActionExecutor,
+        execute: Callable[Concatenate[CombatContext, P], ActionResult | bool | None],
         name: str | None = None,
         slot: Planner.ActionSlot | None = None,
         reason: str = "",
         can_execute: ActionPredicate | None = None,
         priority_ready: ActionPredicate | None = None,
-    ):
-        """创建一个交给 `CombatPlanner` 调度的动作声明。
-
-        `name` 是高级精确匹配用的动作名；普通自定义动作不传时保持空字串。
-        动作真正执行多久由 `execute` 自己负责；长时间动作应在 `execute` 内完成。
+        *,
+        plan: CombatPlan | None = None,
+    ) -> _BoundAction[P]:
+        """创建一个交给 CombatPlanner 调度的自定义动作声明。
 
         Args:
-            tags: 动作标签集合。推荐写 `{Planner.ActionTag.X}`；传单个 tag 时会被包装成 set。
-            execute: 接收 `CombatContext` 的执行函数。只有严格返回 True 才算成功；
-                False/None/无 return 都算失败。可手写返回 `ActionResult`。
-            name: 高级动作名和日志名。普通动作可以不传。
-            slot: 动作槽位。需要被 route/reservation 匹配时应设置。
+            tags: 动作标签集合; 也可以传入单个 Planner.ActionTag。
+            execute: 接收 CombatContext 的执行函数。返回 True 表示成功,
+                False、None 或无 return 表示失败; 也可以返回 ActionResult。
+                额外参数应提供默认值, 供 planner 提前调度动作时使用。
+            name: 高级精确匹配用的动作名和日志名; 普通动作不传时保持空字符串。
+            slot: 动作槽位; 需要被 route 或 reservation 匹配时应设置。
             reason: 日志和切人理由。
-            can_execute: 额外 planner 层硬限制；False 时不执行也不评分。
-            priority_ready: 只用于切人评分；False 不代表已在场时不能尝试。
+            can_execute: 接收 CombatContext 的硬限制; 返回 False 时不执行也不评分。
+            priority_ready: 接收 CombatContext 的评分条件; 返回 False 时不参与动作评分,
+                但不会单独禁止已在场角色执行此动作。
+            plan: 要加入的计划。传入时自动追加动作; 不传时只创建动作声明。
 
         Returns:
-            `ActionIntent`。
+            可直接 yield 的动作声明, 保留 execute 中首个 context 之后的参数提示。
+            绑定参数后的动作仍可继续调用, 也可交给 plan.add() 登记。
 
-        Note:
-            只要 `slot` 不为 None，`CombatPlanner` 会自动检查 reservation。
-            开发者传入的 `can_execute` 只表达额外机制限制，不需要重复写
-            `context.is_slot_available(...)`。
+        Behavior:
+            - 创建动作和绑定参数都不会调用 execute, 动作交给 planner 后才执行。
+            - planner 执行时自动传入 CombatContext, 调用返回动作时不需要传 context。
+            - action(...) 为本次执行绑定参数, 不会自动登记或替换计划中的动作。
+            - 指定 slot 后, planner 会自动检查 reservation;
+              can_execute 只需表达额外机制限制, 不需要重复检查槽位权限。
+            - 动作执行时长由 execute 负责, 长动作应自行设置退出条件。
         """
 
-        if not isinstance(tags, set):
-            tags = {tags}
-
-        return ActionIntent(
+        action = custom_action(
+            execute,
             name=name or "",
-            tags=tags,
+            tags=set(tags) if isinstance(tags, set) else {tags},
             slot=slot,
-            execute=execute,
             reason=reason,
             can_execute=can_execute,
             priority_ready=priority_ready,
         )
+        if plan is not None:
+            plan.add(action)
+        return action
 
     def has_cd(self, box_name):
         """检查指定技能是否在冷却中 (代理到 task.has_cd)。
@@ -499,7 +626,7 @@ class BaseChar:
 
     def switch_out(self):
         """角色被切换下场时的状态更新。"""
-        self.last_switch_time = time.time()
+        self.last_switch_time = self.clock.now()
         self.is_current_char = False
         self.has_intro = False
 
@@ -550,7 +677,7 @@ class BaseChar:
 
     def alert_skill_failed(self):
         self.task.log_error(
-            "Click skill failed, check if the keybinding is correct in ok-nte settings!",
+            "Click skill/ult failed, check if the keybinding is correct in ok-nte settings!",
             notify=True,
         )
         self.task.screenshot("click_skill too long, breaking")
@@ -562,17 +689,9 @@ class BaseChar:
         send_action,
         send_click=True,
         time_out=SKILL_TIME_OUT,
-        has_animation=False,
-    ):
-        start = time.time()
-        result = {
-            "clicked": False,
-            "action_time": 0,
-            "animation_start": 0,
-            "animation_pending_start": 0,
-            "status": "unavailable",
-            "timed_out": False,
-        }
+    ) -> _AvailableActionResult:
+        start = self.clock.now()
+        result = _AvailableActionResult()
 
         while True:
             status = self._check_available_action_result(
@@ -581,65 +700,54 @@ class BaseChar:
                 start,
                 time_out,
                 available,
-                has_animation=has_animation,
             )
-            if status != "continue":
-                result["status"] = status
+            if status is not _AvailableActionStatus.CONTINUE:
+                result.status = status
                 return result
             else:
+                self.sleep(0.1, checks=self.SleepChecks.SOUND)
                 self.logger.debug(f"{action_type} available click/send")
-                action_time = time.time()
+                if send_click and self.click(action_name=f"{action_type}_click", interval=0.3):
+                    self.sleep(0.01, checks=self.SleepChecks.NONE)
                 sent = send_action()
-                if send_click:
-                    self.sleep(0.001, checks=self.SleepChecks.NONE)
-                    self.click(action_name=f"{action_type}_click", interval=0.3)
                 if sent is not False:
-                    result["clicked"] = True
-                    result["action_time"] = action_time
-            self.sleep(0.01, checks=self.SleepChecks.NONE)
+                    if not result.sent:
+                        result.sent = True
+                        result.action_time = self.clock.now()
+                    self.sleep(0.1, checks=self.SleepChecks.NONE)
 
     def _check_available_action_result(
         self,
         action_type,
-        result,
+        result: _AvailableActionResult,
         start,
         time_out,
         available,
-        has_animation=False,
-    ):
-        now = time.time()
+    ) -> _AvailableActionStatus:
+        now = self.clock.now()
         elapsed = now - start
 
         if elapsed > time_out:
-            result["timed_out"] = True
-            return "timeout"
+            result.timed_out = True
+            return _AvailableActionStatus.TIMEOUT
 
-        if has_animation:
-            if not self.task.is_in_team():
-                if result["animation_start"] == 0:
-                    self.task.in_animation = True
-                    result["animation_start"] = result["action_time"] or now
+        if not self.task.is_in_team():
+            if not result.sent:
+                return _AvailableActionStatus.UNAVAILABLE
+            self.logger.debug(f"{action_type} in_animation, sent={result.sent}")
+            self.task.in_animation = True
+            result.animation_start = result.action_time or now
+            return _AvailableActionStatus.ANIMATION
+        elif not available():
+            if not result.sent:
+                return _AvailableActionStatus.UNAVAILABLE
+            self.logger.debug(f"{action_type} not available, sent={result.sent}")
+            return _AvailableActionStatus.RELEASED
+        else:
+            self.check_combat()
+        return _AvailableActionStatus.CONTINUE
 
-                return "animation"
-            elif result["animation_start"] != 0:
-                self.task.in_animation = False
-                result["animation_start"] = 0
-
-        if self.task.is_in_team() and not available():
-            waiting_for_animation = (
-                has_animation and result["clicked"] and result["animation_start"] == 0
-            )
-            if waiting_for_animation:
-                result["animation_pending_start"] = result["animation_pending_start"] or now
-                if now - result["animation_pending_start"] < 0.5:
-                    return "continue"
-            self.logger.debug(f"{action_type} not available break")
-            return "released" if result["clicked"] else "unavailable"
-        self.sleep(0.01)
-        result["animation_pending_start"] = 0
-        return "continue"
-
-    def click_ultimate(self, send_click=True, wait_if_no_cd=0):
+    def click_ultimate(self, send_click: bool = True, wait_if_no_cd: float = 0) -> bool:
         """尝试释放终结技。
 
         Args:
@@ -652,15 +760,7 @@ class BaseChar:
         if not self.task.combat_session.use_ultimate:
             return False
 
-        if self.ultimate_available():
-            if self.task.combat_detect_uncertain:
-                self.logger.info("click_ultimate blocked by combat_detect_uncertain")
-                while self.task.combat_detect_uncertain:
-                    self.click_with_interval()
-                    self.sleep(0.1)
-                self.logger.info("click_ultimate unblocked")
-        else:
-            self._wait_for_ultimate_ready(wait_if_no_cd)
+        self._ultimate_guard(wait_if_no_cd)
 
         self.logger.debug("click_ultimate start")
         if not self.task.in_animation:
@@ -671,66 +771,84 @@ class BaseChar:
                     action_name="ultimate_send", interval=0.15, down_time=0.05
                 ),
                 send_click=send_click,
-                has_animation=True,
             )
         else:
-            result = {
-                "clicked": True,
-                "action_time": time.time(),
-                "animation_start": 0,
-                "status": "animation",
-                "timed_out": False,
-            }
+            result = _AvailableActionResult(
+                sent=True,
+                action_time=self.clock.now(),
+                status=_AvailableActionStatus.ANIMATION,
+            )
 
         return self._finish_ultimate_action(result, send_click)
 
-    def _finish_ultimate_action(self, result, send_click):
-        if result.get("timed_out"):
+    def _ultimate_guard(self, wait_if_no_cd):
+        if self.ultimate_available():
+            if self.task.combat_detect_uncertain:
+                self.logger.info("click_ultimate blocked by combat_detect_uncertain")
+                while self.task.combat_detect_uncertain:
+                    self.click_with_interval()
+                    self.sleep(0.1)
+                self.logger.info("click_ultimate unblocked")
+        elif wait_if_no_cd > 0:
+            timer = self.clock.timer(timeout=wait_if_no_cd)
+            while not self.has_cd("ultimate") and not timer.expired():
+                self.sleep(0.1)
+
+    def _finish_ultimate_action(self, result: _AvailableActionResult, send_click):
+        if result.timed_out:
             self.alert_skill_failed()
             self.task.raise_not_in_combat("too long clicking a ultimate")
 
-        if result["status"] == "animation":
-            self.logger.debug("not in_team successfully casted ultimate")
-        elif not result["clicked"]:
-            return False
-        elif result["status"] != "animation":
-            self.logger.error("clicked ultimate but no effect")
+        if not result.sent:
             return False
 
-        clicked = result["clicked"]
-        start = result["animation_start"] or time.time()
+        sent = result.sent
+        start = result.animation_start or self.clock.now()
         ultimate_animation_click = (
             (lambda: self.click(action_name="ultimate_click", interval=0.25))
             if send_click
             else None
         )
+
         with self.task.skip_sleep_checks() as skip:
             skip.all = True
-            animated = self._wait_action_animation(
-                start=start,
-                timeout=7,
-                on_wait=ultimate_animation_click,
-            )
-            clicked = clicked or animated
-
+            if result.status is _AvailableActionStatus.ANIMATION:
+                self.logger.debug("click ultimate has animation")
+                animated = self._wait_action_animation(
+                    start=start,
+                    on_wait=ultimate_animation_click,
+                )
+                sent = sent or animated
+            elif result.status is _AvailableActionStatus.RELEASED:
+                self.logger.debug("click ultimate no animation")
             duration = self._wait_ultimate_unfreeze(start)
-        self._ultimate_available = False
-        self.last_ultimate_time = time.time()
-        if clicked:
-            self.logger.info(f"click_ultimate end {duration}")
-        return clicked
 
-    def _wait_for_ultimate_ready(self, wait_if_no_cd):
-        deadline = time.time() + wait_if_no_cd
-        while not self.has_cd("ultimate") and time.time() < deadline:
-            self.sleep(0.1)
+        self._ultimate_available = False
+        self.last_ultimate_time = self.clock.now()
+        if sent:
+            self.logger.info(f"click_ultimate end {duration}")
+        return sent
 
     def _wait_ultimate_unfreeze(self, start, click=True):
         self.logger.info("waiting for ultimate unfrozen")
+        post_action = (
+            (lambda: self.click(action_name="ultimate_click", interval=0.25)) if click else None
+        )
+
+        if self.ultimate_freeze_wait is not None:
+            wait = self.ultimate_freeze_wait
+            if click:
+                self.continues_normal_attack(wait)
+            else:
+                self.sleep(wait)
+            duration = self.clock.now() - start
+            self.add_freeze_duration(start, duration)
+            return duration
+
         self.task.wait_until(
             lambda: self.has_cd("ultimate"),
-            post_action=lambda: click and self.click_with_interval(),
-            time_out=2,
+            post_action=post_action,
+            time_out=1,
         )
         box_ultimate = self.task.get_box_by_name(Labels.box_ultimate)
         snapshot = box_ultimate.crop_frame(self.task.frame)
@@ -742,7 +860,7 @@ class BaseChar:
                 template=processed_snapshot,
                 box=box_ultimate.scale(1.1, 1.1),
                 frame_processor=gf.isolate_text_to_black,
-                threshold=0.7,
+                threshold=0.9,
             ):
                 self.logger.info("ultimate unfreeze cause cd changed")
                 return True
@@ -752,27 +870,25 @@ class BaseChar:
 
         self.task.wait_until(
             condition,
-            time_out=10,
-            post_action=lambda: click and self.click_with_interval(),
+            time_out=2,
+            post_action=post_action,
         )
-        duration = time.time() - start
+        duration = self.clock.now() - start
         self.add_freeze_duration(start, duration)
         return duration
 
     def click_skill(
         self,
-        down_time=0.05,
-        post_sleep=0,
-        has_animation=False,
-        send_click=True,
-        time_out=0,
+        down_time: float = 0.05,
+        post_sleep: float = 0,
+        send_click: bool = True,
+        time_out: float = 0,
     ) -> bool:
         """尝试释放技能。
 
         Args:
             down_time (float, optional): 按键按下的持续时间。默认为 0.01。
             post_sleep (float, optional): 释放技能后的休眠时间。默认为 0。
-            has_animation (bool, optional): 技能是否有释放动画。默认为 False。
             send_click (bool, optional): 在释放技能前是否发送普通点击。默认为 True。
             time_out (float, optional): 技能释放的超时时间。默认为 0。
         Returns:
@@ -790,37 +906,38 @@ class BaseChar:
             ),
             send_click=send_click,
             time_out=the_time_out,
-            has_animation=has_animation,
         )
-        if result["timed_out"] and time_out == 0:
-            self.alert_skill_failed()
-        clicked, duration, animated = self._finish_skill_action(result, post_sleep)
-        self.logger.debug(
-            f"click_skill end clicked {clicked} duration {duration} animated {animated}"
-        )
-        return clicked
+        return self._finish_skill_action(result, post_sleep)
 
-    def _finish_skill_action(self, result, post_sleep=0):
-        clicked = result["clicked"]
-        skill_click_time = result["action_time"]
-        animation_start = result["animation_start"]
-        if animation_start > 0:
-            self._wait_action_animation(
-                start=animation_start,
-                timeout=6,
-            )
-            self.add_freeze_duration(animation_start, time.time() - animation_start)
-        if clicked:
+    def _finish_skill_action(self, result: _AvailableActionResult, post_sleep=0) -> bool:
+        if result.timed_out:
+            self.alert_skill_failed()
+            self.task.raise_not_in_combat("too long clicking a ultimate")
+
+        sent = result.sent
+        skill_click_time = result.action_time
+        animation_start = result.animation_start
+        if animation_start:
+            self._wait_action_animation(start=animation_start)
+            self.add_freeze_duration(animation_start, self.clock.now() - animation_start)
+        if sent:
             self.last_skill_time = skill_click_time
-            self.task.wait_until(lambda: self.task.get_cd("skill") > 0.3, time_out=1)
+            with self.task.skip_sleep_checks() as skip:
+                skip.all = True
+                self.task.wait_until(
+                    lambda: not self.skill_available(check_color=False), time_out=1
+                )
             self.sleep(post_sleep)
-        duration = time.time() - skill_click_time if skill_click_time != 0 else 0
-        return clicked, duration, animation_start > 0
+        duration = self.clock.now() - skill_click_time if skill_click_time else 0
+        self.logger.debug(
+            f"click_skill end sent {sent} duration {duration} animated {bool(animation_start)}"
+        )
+        return sent
 
     def _wait_action_animation(
         self,
         start,
-        timeout,
+        timeout=10,
         on_wait=None,
     ):
         animated = False
@@ -831,7 +948,7 @@ class BaseChar:
                 animated = True
                 if on_wait is not None:
                     on_wait()
-                if timeout_start > 0 and time.time() - timeout_start > timeout:
+                if bool(timeout_start) and self.clock.now() - timeout_start > timeout:
                     self.task.raise_not_in_combat("animation too long")
                 self.sleep(0.005, checks=self.SleepChecks.NONE)
         finally:
@@ -1005,8 +1122,8 @@ class BaseChar:
                 是否立即释放并返回。默认为 False。
             until_cycle_full (bool, optional): 是否持续攻击直到协奏值满。默认为 False。
         """
-        start = time.time()
-        while time.time() - start < duration:
+        start = self.clock.now()
+        while self.clock.now() - start < duration:
             if until_skill_full and self.skill_available():
                 return
             if until_cycle_full and self.is_cycle_full():
@@ -1023,8 +1140,8 @@ class BaseChar:
             duration (float): 持续时间 (秒)。
             interval (float, optional): 每次发送按键的间隔。默认为 0.1。
         """
-        start = time.time()
-        while time.time() - start < duration:
+        start = self.clock.now()
+        while self.clock.now() - start < duration:
             self.send_key(key, interval=interval)
 
     def continues_right_click(self, duration, interval=0.1, direction_key=None):
@@ -1040,8 +1157,8 @@ class BaseChar:
             if direction_key is not None:
                 self.task.send_key_down(direction_key)
                 self.sleep(0.1)
-            start = time.time()
-            while time.time() - start < duration:
+            start = self.clock.now()
+            while self.clock.now() - start < duration:
                 self.click(interval=interval, key="right")
         finally:
             if direction_key is not None:
@@ -1089,7 +1206,7 @@ class BaseChar:
         """
         if not self.has_intro:
             return "null"
-        time = 0
+        time = self.clock.UNSET
         outro = "null"
         for char in self.task.chars:
             if char == self:
@@ -1108,9 +1225,9 @@ class BaseChar:
         """消费本场首次登场标记, 同一场战斗仅会成功一次。"""
         return self.task.consume_first_engage(self)
 
-    def now(self):
-        """Gets the current system monotonic time."""
-        return time.monotonic()
+    def now(self) -> clock.TimePoint:
+        """Compatibility alias for external characters; built-ins use self.clock."""
+        return self.clock.now()
 
     def get_teammate_by_class(self, *char_classes):
         """按角色类型查找队友, 并按参数顺序返回匹配结果。
@@ -1142,3 +1259,15 @@ class BaseChar:
         if char is None:
             char = self
         return self.task.find_element_reaction_target(char)
+
+    @legacy_context_hook
+    def should_instant_cycle(self):
+        context = self._combat_context
+        return self.skill_available() and (
+            not self.has_element_reaction_teammate()
+            or not self.is_cycle_full()
+            or (
+                context is not None
+                and context.strict_route_wants_action(self, slot=Planner.ActionSlot.SKILL)
+            )
+        )

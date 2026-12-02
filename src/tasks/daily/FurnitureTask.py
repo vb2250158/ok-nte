@@ -5,6 +5,10 @@ from src.Labels import Labels
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 
 
+class _MammonRecordFound(Exception):
+    """Stop the challenge confirmation when OCR finds an existing record."""
+
+
 class FurnitureTask(NTEOneTimeTask, BaseCombatTask):
     CONF_MAMMON = "挑战玛门"
 
@@ -230,9 +234,7 @@ class FurnitureTask(NTEOneTimeTask, BaseCombatTask):
     def click_furniture(self, furniture):
         # 滚动至顶部
         self.operate(
-            lambda: self.scroll(
-                0.8566, 0.4701, 40
-            ),
+            lambda: self.scroll(0.8566, 0.4701, 40),
             block=True,
         )
 
@@ -245,11 +247,11 @@ class FurnitureTask(NTEOneTimeTask, BaseCombatTask):
 
         # 点击异象家具
         def action():
-            box = self.find_sift_feature(furniture, box=box_left)
+            box = self.find_sift_feature(furniture, box=box_left, small_target_scene_scale=3)
             if box:
                 self.operate_click(box)
                 self.sleep(0.5)
-                if self.find_sift_feature(furniture, box=box_right):
+                if self.find_sift_feature(furniture, box=box_right, small_target_scene_scale=3):
                     return True
             self.sleep(0.5)
 
@@ -276,18 +278,16 @@ class FurnitureTask(NTEOneTimeTask, BaseCombatTask):
                 return True
 
     def claim_mammon(self):
-        exc_msg = "mammon has record"
-
         def check_record():
             mammon_record = self.ocr(0.634, 0.609, 0.762, 0.674, name="mammon_record")
             if self.parse_ocr_number(mammon_record) > 0:
-                raise Exception(exc_msg)
+                raise _MammonRecordFound("mammon has record")
 
         def action():
             self.walk_to_treasure()
             self.send_interac(handle_claim=False)
             if self.wait_click_confirm(
-                range=(0.4168, 0.8153, 0.4609, 0.9049), raise_if_not_found=False, time_out=1.5
+                range=(0.4168, 0.8153, 0.4609, 0.9049), raise_if_not_found=False, time_out=10
             ):
                 return True
 
@@ -300,11 +300,8 @@ class FurnitureTask(NTEOneTimeTask, BaseCombatTask):
                 raise_if_not_found=False,
                 on_found=check_record,
             )
-        except Exception as e:
-            if str(e) == exc_msg:
-                ret = True
-            else:
-                raise
+        except _MammonRecordFound:
+            ret = True
 
         if run_mammon:
             if self.walk_until_combat(run=True):

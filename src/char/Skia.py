@@ -1,6 +1,5 @@
 from src.char.BaseChar import BaseChar
 from src.combat.planner import (
-    CombatContext,
     FieldPreference,
     Role,
     RoleProfile,
@@ -25,13 +24,14 @@ class Skia(BaseChar):
             field_preference=FieldPreference.SETUP_ONLY,
         )
 
-    def combat_plan(self, context: CombatContext):
-        skill = self.click_skill_action()
-        ultimate = self.click_ultimate_action()
+    def combat_plan(self):
+        plan = self.plan()
+        self.register_skill(plan)
+        self.register_ultimate(plan)
+        plan.entry = self.perform_entry
+        return plan
 
-        def entry():
-            if (yield skill):
-                self.sleep(0.4)
-            yield ultimate
-
-        return self.plan(skill, ultimate, entry=entry)
+    def perform_entry(self):
+        if self.click_skill():
+            self.sleep(0.4)
+        self.click_ultimate()

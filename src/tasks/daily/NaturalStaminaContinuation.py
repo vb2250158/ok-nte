@@ -11,9 +11,11 @@ from hashlib import sha256
 from ok import TaskDisabledException
 
 from src.tasks.AnomalyHunter import AnomalyHunter
+from src.utils.game_templates import WORLDBOSS_ITEM
 
 
 class NaturalStaminaContinuation(AnomalyHunter):
+    TARGET_HEADLESS_RIDER = "无首铁驭"
     CONF_MODE = '自然体力续执行模式'
     CONF_RESERVATION = '自然体力预算凭据'
     CONF_END = '自然体力原游戏日截止'
@@ -29,10 +31,20 @@ class NaturalStaminaContinuation(AnomalyHunter):
         # Routine schemas are lightweight dictionaries, not task instances.
         # Using the daily native schema avoids invoking task-only helpers.
         super().setup_config(instance, daily=True)
+        choices = instance.config_type[cls.CONF_HUNTER_TARGET]["options"]
+        if cls.TARGET_HEADLESS_RIDER not in choices:
+            choices.append(cls.TARGET_HEADLESS_RIDER)
         instance.default_config.update({cls.CONF_MODE: 'observe', cls.CONF_RESERVATION: '',
             cls.CONF_END: '', cls.CONF_IDENTITY: '', cls.CONF_STAMINA_TARGET: 200,
             cls.CONF_HUNTER_TARGET: cls.TARGET_HEADLESS_RIDER,
             cls.CONF_CLAIM_REWARD_COUNT: 1, cls.CONF_DAILY_BUDGET_LIMIT: True})
+
+    def normalize_target(self, target):
+        if target not in (self.TARGET_HEADLESS_RIDER, self.TARGET_CHARGING_KNIGHT_SPARK_PLUG):
+            raise ValueError("natural_stamina_contract_invalid")
+        if self.TARGET_CHARGING_KNIGHT_SPARK_PLUG not in WORLDBOSS_ITEM.list_names():
+            raise ValueError("natural_stamina_target_template_unavailable")
+        return self.TARGET_CHARGING_KNIGHT_SPARK_PLUG
 
     def _contract(self):
         mode, reservation = self.config.get(self.CONF_MODE), self.config.get(self.CONF_RESERVATION)
@@ -40,7 +52,7 @@ class NaturalStaminaContinuation(AnomalyHunter):
                 or not re.fullmatch(r'nte-resource-[0-9a-f]{64}', reservation)
                 or type(self.config.get(self.CONF_STAMINA_TARGET)) is not int
                 or self.config[self.CONF_STAMINA_TARGET] != 200
-                or self.config.get(self.CONF_HUNTER_TARGET) != self.TARGET_HEADLESS_RIDER
+                or self.config.get(self.CONF_HUNTER_TARGET) not in (self.TARGET_HEADLESS_RIDER, self.TARGET_CHARGING_KNIGHT_SPARK_PLUG)
                 or type(self.config.get(self.CONF_CLAIM_REWARD_COUNT)) is not int
                 or self.config[self.CONF_CLAIM_REWARD_COUNT] != 1
                 or self.config.get(self.CONF_DAILY_BUDGET_LIMIT) is not True

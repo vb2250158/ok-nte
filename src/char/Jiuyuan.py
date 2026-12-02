@@ -1,6 +1,5 @@
 from src.char.BaseChar import BaseChar
 from src.combat.planner import (
-    CombatContext,
     Planner,
     RoleProfile,
 )
@@ -16,27 +15,24 @@ class Jiuyuan(BaseChar):
     def describe_role(self):
         return RoleProfile(
             role=Planner.Role.SUB_DPS,
-            field_preference=Planner.FieldPreference.SUB_DPS,
             max_field_time=1.0,
         )
 
-    def combat_plan(self, context):
-        ultimate = self.click_ultimate_action()
-        skill = self.click_skill_action()
-        bullets = self.planner_action(
-            tags=Planner.ActionTag.DEFAULT_ACTION,
-            execute=self.fire_bullets,
-        )
+    def combat_plan(self):
+        plan = self.plan()
+        self.register_ultimate(plan)
+        self.register_skill(plan)
+        plan.register(self.fire_bullets, tags={Planner.ActionTag.DEFAULT_ACTION})
+        plan.entry = self.perform_entry
+        return plan
 
-        def entry():
-            yield ultimate
-            if not (yield skill):
-                yield bullets
+    def perform_entry(self):
+        self.click_ultimate()
+        if not self.click_skill():
+            self.fire_bullets()
 
-        return self.plan(ultimate, skill, bullets, entry=entry)
-
-    def fire_bullets(self, context: CombatContext = None):
-        if context.has_strict_route():
+    def fire_bullets(self):
+        if self.combat_context.has_strict_route():
             return
         box = self.task.box_of_screen(
             0.4191, 0.8799, 0.4348, 0.9076, name="jiuyuan_bullet", hcenter=True

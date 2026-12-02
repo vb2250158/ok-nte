@@ -8,6 +8,7 @@ from src import GAME_EXE
 from src.audio.routing import create_background_audio_routing_config_option
 from src.interaction.NTEInteraction import NTEInteraction
 from src.process_feature import process_feature
+from src.ui.icons import feature_icon
 
 if "PATH" not in os.environ:
     os.environ["PATH"] = ""
@@ -73,8 +74,36 @@ def blur_area(width, height):
 
 config = {
     "custom_tasks": True,  # enable creating and editing custom tasks
+    "plugin": True,
+    "plugin_repositories": [  # 未安装的 GitHub 插件会显示在插件页
+        # 只填 URL 字符串时, 使用仓库名称并显示于所有界面语言。
+        {
+            "url": "https://github.com/Camellune/ok-nte-cultivation-goal",
+            "name": "消耗体力培养角色",  # 可选, 默认显示仓库名称
+            "file_name": "cultivation_goal",  # 可选, 对应插件清单, 用于识别本地安装
+            "supported_languages": ["zh_CN"],  # 可选, 省略或留空时不限语言
+        },
+        {
+            "url": "https://github.com/Camellune/ok-nte-city-delivery",
+            "name": "运通全城",
+            "file_name": "city_delivery",
+            "supported_languages": ["zh_CN"],
+        },
+    ],
     "gui": {
         "type": "qt",
+    },
+    "task_category_icons": {
+        "all": feature_icon("all-task"),
+        "onetime": feature_icon("onetime-task"),
+        "trigger": feature_icon("trigger-task"),
+    },
+    "task_category_colors": {
+        "all": {"light": "#526174", "dark": "#B5BECF"},
+        "onetime": {"light": "#087C70", "dark": "#72D9CC"},
+        "trigger": {"light": "#AC3652", "dark": "#F09AA8"},
+        "group:体力本": {"light": "#2668AA", "dark": "#8ABCF0"},
+        "group:都市闲趣": {"light": "#8C651A", "dark": "#E8C27C"},
     },
     "debug": False,  # Optional, default: False
     "use_gui": True,  # 目前只支持True
@@ -115,6 +144,19 @@ config = {
         "force_no_hdr": False,  # True=当用户开启AutoHDR时候禁止使用
         "require_bg": True,  # 要求使用后台截图
         "start_exe": False,
+    },
+    "browser": {
+        "url": "https://yh.wanmei.com/cloud/",
+        "resolution": (1920, 1080),
+        "channels": ["msedge", "chrome", "chromium"],
+        "navigation_timeout": 120,
+        # Keep SDR video in the compositor; direct video overlays clip WGC colors on HDR displays.
+        "args": [
+            "--webrtc-ip-handling-policy=default",
+            "--force-color-profile=srgb",
+            "--disable-direct-composition",
+        ],
+        "nick": "云游戏(未经充分测试, 需要Win11并安装Chrome或Edge)",
     },
     # 'adb': {  # Windows游戏请填写此设置, mumu模拟器使用原生截图和input,速度极快. 其他模拟器和真机使用adb,截图速度较慢
     #     'packages': ['com.abc.efg1', 'com.abc.efg1']
@@ -198,19 +240,19 @@ config = {
         ["src.tasks.FishingTask", "FishingTask"],
         ["src.tasks.AnomalyTask", "AnomalyTask"],
         ["src.tasks.AnomalyHunter", "AnomalyHunter"],
+        ["src.tasks.AnomalyPilgrimage", "AnomalyPilgrimage"],
         ["src.tasks.RhythmTask", "RhythmTask"],
         ["src.tasks.OwnerSelectionTask", "OwnerSelectionTask"],
         ["src.tasks.AutoHeistTask", "AutoHeistTask"],
         ["src.tasks.BagelAITools", "BagelAITools"],
         ["src.tasks.WhirlwindTask", "WhirlwindTask"],
         ["src.tasks.DSDFarmTask", "DSDFarmTask"],
-        ["src.tasks.AutoBidAuctionTask", "AutoBidAuctionTask"],
         ["src.tasks.VolleyballTask", "VolleyballTask"],
         ["src.tasks.DartTask", "DartTask"],
         # 测试相关
         ["src.tasks.CombatDetectionTestTask", "CombatDetectionTestTask"],
         ["src.tasks.DebugCharTask", "DebugCharTask"],
-        ["ok", "DiagnosisTask"],
+        # ["ok", "DiagnosisTask"],
         # 日常相关
         ["src.tasks.daily.DailyClaimTask", "DailyClaimTask"],
         ["src.tasks.daily.DailyActivityTask", "DailyActivityTask"],
@@ -219,6 +261,7 @@ config = {
         ["src.tasks.daily.FountainTask", "FountainTask"],
         ["src.tasks.daily.FurnitureTask", "FurnitureTask"],
         ["src.tasks.daily.CinemaDateTask", "CinemaDateTask"],
+        ["src.tasks.daily.StoreTask", "StoreTask"],
     ],
     "trigger_tasks": [  # 不断执行的触发式任务
         ["src.tasks.trigger.AutoCombatTask", "AutoCombatTask"],
@@ -237,8 +280,8 @@ config = {
     ],
     "scene": ["src.scene.NTEScene", "NTEScene"],
     "update_pyappify": {
-        "to_version": "1.2.5",
-        "zip_url": "https://github.com/BnanZ0/ok-nte/releases/download/v1.4.14/ok-nte-win32.zip",
-        "sha256": "b9552c209d2b11bd4921e023387ff8a9ab6591c267b3677ae5472db65d1d7e73",
+        "to_version": "1.2.9",
+        "zip_url": "https://github.com/BnanZ0/ok-nte/releases/download/v1.5.9/ok-nte-win32.zip",
+        "sha256": "168939287029e1e1b4781bd4dd053a46b0bfa5d6130e24f149244a13b311e0ba",
     },
 }

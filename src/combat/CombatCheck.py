@@ -1,5 +1,4 @@
 import threading
-import time
 from collections import deque
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
@@ -10,13 +9,14 @@ from typing import TYPE_CHECKING, Optional
 
 import cv2
 import numpy as np
-from ok import Box, Logger, TaskDisabledException, find_color_rectangles
+from ok import Box, Logger, find_color_rectangles, og
 
 from src.Labels import Labels
 from src.tasks.BaseNTETask import BaseNTETask
 from src.utils import game_filters as gf
 from src.utils import image_utils as iu
-from src.utils.visual_template_cache import get_visual_template_cache
+from src.utils.clock import TimePoint
+from src.utils.game_templates import FeatureTemplateCache
 
 if TYPE_CHECKING:
     from src.char.BaseChar import BaseChar
@@ -51,7 +51,7 @@ class CombatDetectPolicy:
 @dataclass
 class CombatDetectState:
     miss_count: int = 0
-    uncertain_until: Optional[float] = None
+    uncertain_until: TimePoint | None = None
 
     def reset(self):
         self.miss_count = 0
@@ -76,18 +76,22 @@ class LvTemplateFeatures:
         self.v_normalized.setflags(write=False)
 
 
+_lv_template_cache = FeatureTemplateCache[LvTemplateFeatures]()
+
+
 class CombatCheck(BaseNTETask):
     _LV_NORM_SIZE = 32
+    _TARGET_MODEL = "target"
     _TARGET_MASK_REGIONS = [(0.020, 0.017, 0.145, 0.240)]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._in_animation = False
         self._in_combat = False
-        self.target_enemy_time_out = 3
+        self.target_enemy_time_out = 2
         self.combat_end_condition = None
         self.target_enemy_error_notified = False
-        self.freeze_durations = deque()
+        self.freeze_durations: deque[tuple[TimePoint, float, float]] = deque()
         self.cds = {}
         self.find_lv_future = None
         self._lv_async = None
@@ -97,7 +101,7 @@ class CombatCheck(BaseNTETask):
         self._target_match_templates = None
         self._bg_ocr_lock = threading.Lock()
         self._find_lv_latency = 0
-        self._find_lv_async_started_at = 0
+        self._find_lv_async_started_at = self.clock.UNSET
         self._turn_on_retarget = False
         self._boss_fight = False
 
@@ -129,7 +133,7 @@ class CombatCheck(BaseNTETask):
         self.combat_detect_state.reset()
         self.find_lv_future = None
         self._lv_async = None
-        self.openvino_clear_cache()
+        self.openvino_clear_cache(self._TARGET_MODEL)
         self.scene.set_not_in_combat()
         return False
 
@@ -168,10 +172,12 @@ class CombatCheck(BaseNTETask):
             # 引入了转向，需要额外增加耗时，原本的时间不足以完成
             time_out += 2.5
         logger.info(f"targeting enemy for {time_out}s")
-        deadline = time.time() + time_out
-        while time.time() < deadline:
+        timer = self.clock.timer(timeout=time_out)
+        while not timer.expired():
             if self.is_in_team():
-                if self.wait_until(lambda: self.combat_detect(lv=lv), time_out=0.2):
+                if self.wait_until(
+                    lambda: self.is_boss() or self.combat_detect(lv=lv), time_out=0.2
+                ):
                     return True
                 if turn:
                     self.send_key("a", down_time=0.1)
@@ -212,20 +218,12 @@ class CombatCheck(BaseNTETask):
             return True
         return False
 
-    def in_combat(self):
-        try:
-            return self.do_check_in_combat()
-        except TaskDisabledException:
-            raise
-        except Exception as e:
-            logger.error("do_check_in_combat", e)
-
     @property
     def combat_detect_uncertain(self) -> bool:
         return self.combat_detect_state.uncertain
 
     def _update_combat_detect_state(self, combat_detect: CombatDetectResult) -> CombatDetectPhase:
-        now = time.time()
+        now = self.clock.now()
         if combat_detect.value is True:
             self.combat_detect_state.reset()
             return CombatDetectPhase.IN_COMBAT
@@ -255,7 +253,7 @@ class CombatCheck(BaseNTETask):
         self._log_combat_detect_hit(source)
         return self.scene.set_in_combat()
 
-    def do_check_in_combat(self):
+    def in_combat(self):
         if self.in_animation:
             self._log_combat_detect_hit("in_animation")
             return True
@@ -304,7 +302,7 @@ class CombatCheck(BaseNTETask):
             self.combat_detect_state.reset()
             self.find_lv_future = None
             self._lv_async = None
-            self.openvino_clear_cache()
+            self.openvino_clear_cache(self._TARGET_MODEL)
             logger.debug("retarget enemy succeeded")
             return self._set_in_combat("retarget_enemy")
         if self.check_monthly_card() and self.handle_monthly_card():
@@ -331,7 +329,7 @@ class CombatCheck(BaseNTETask):
         def is_boss():
             return self.is_boss()
 
-        skip_target = not self.openvino_available
+        skip_target = not self.openvino_available(self._TARGET_MODEL)
         is_auto = self.config.get("自动目标") or not isinstance(self, AutoCombatTask)
         has_combat_signal = is_boss() or has_lv() or has_health_bar()
         has_target_signal = is_auto or has_target() or skip_target
@@ -365,6 +363,8 @@ class CombatCheck(BaseNTETask):
             threshold=0.65,
             force=force,
             mask_regions=self._TARGET_MASK_REGIONS,
+            model=self._TARGET_MODEL,
+            label="target",
         )
 
         if not result:
@@ -374,7 +374,7 @@ class CombatCheck(BaseNTETask):
         if max_conf.confidence > 0.8:
             return max_conf
 
-        detect_frame = self.get_last_openvino_image()
+        detect_frame = self.get_last_openvino_image(self._TARGET_MODEL)
         if detect_frame is None:
             return result
 
@@ -421,12 +421,12 @@ class CombatCheck(BaseNTETask):
             old_future.cancel()
         if frame is None:
             frame = self.frame
-        now = time.time()
+        now = self.clock.now()
         self._find_lv_async_started_at = now
         self.find_lv_future = self.thread_pool_executor.submit(self.find_lv, frame=frame)
 
         def callback(f):
-            self._find_lv_latency = time.time() - now
+            self._find_lv_latency = self.clock.now() - now
             if self.find_lv_future is not f:
                 return
             try:
@@ -441,10 +441,6 @@ class CombatCheck(BaseNTETask):
                 self.find_lv_future = None
 
         self.find_lv_future.add_done_callback(callback)
-        # latency = self._find_lv_latency if ret is not None else -1
-        # logger.debug(
-        #     f"find_lv: sync False, result {ret}, cost {latency:.3f}s"
-        # )
         return ret
 
     def async_combat_detect(self, target=True, lv=True, exhaustive=False, force=False):
@@ -502,7 +498,7 @@ class CombatCheck(BaseNTETask):
         )
 
     def _log_async_combat_detect_pending(self, result: CombatDetectResult):
-        now = time.time()
+        now = self.clock.now()
         self.log_warning_gated(
             "CombatDetect pending None: "
             f"lv_ret={result.lv_ret}, lv_future={self._lv_future_debug_state(now)}, "
@@ -512,7 +508,7 @@ class CombatCheck(BaseNTETask):
             interval=1,
         )
 
-    def _lv_future_debug_state(self, now: float):
+    def _lv_future_debug_state(self, now: TimePoint):
         future = self.find_lv_future
         if future is None:
             return f"none(latency={self._find_lv_latency:.3f})"
@@ -529,15 +525,15 @@ class CombatCheck(BaseNTETask):
 
     def _openvino_debug_state(self):
         try:
-            from ok import og
-
-            detector = getattr(getattr(og, "my_app", None), "_openvino_model_async", None)
+            app = og.my_app
+            detector = (
+                app.get_openvino_detector(self._TARGET_MODEL, wait=False)
+                if app is not None
+                else None
+            )
             if detector is None:
                 return "openvino=uninitialized"
-            debug_state = getattr(detector, "debug_state", None)
-            if callable(debug_state):
-                return debug_state()
-            return "openvino=debug_unavailable"
+            return detector.debug_state()
         except Exception as e:
             return f"openvino=debug_failed({e})"
 
@@ -679,8 +675,7 @@ class CombatCheck(BaseNTETask):
         union = cv2.countNonZero(cv2.bitwise_or(tpl_norm, cand))
         return intersection / union if union > 0 else 0.0
 
-    def _build_lv_template_features(self):
-        tpl_img = self.get_feature_by_name(Labels.lv).mat
+    def _build_lv_template_features(self, tpl_img: np.ndarray) -> LvTemplateFeatures | None:
         tpl_bin = gf.isolate_lv_to_white(tpl_img)
         contours, _ = cv2.findContours(tpl_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         valid_cnts = [
@@ -703,10 +698,14 @@ class CombatCheck(BaseNTETask):
             v_normalized=self._render_contour_normalized(v_contour, xv, yv, wv, hv),
         )
 
-    def _get_lv_template_features(self):
-        """Return process-wide LV template features for this screen resolution."""
-        cache_key = (Labels.lv, self.width, self.height)
-        return get_visual_template_cache().get_or_build(cache_key, self._build_lv_template_features)
+    def _get_lv_template_features(self) -> LvTemplateFeatures | None:
+        feature = self.get_feature_by_name(Labels.lv)
+        if feature is None:
+            return None
+
+        return _lv_template_cache.get_or_build(
+            feature, self._LV_NORM_SIZE, self._build_lv_template_features
+        )
 
 
 enemy_health_hsv = iu.HSVRange((0, 190, 175), (179, 255, 255))

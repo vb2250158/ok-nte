@@ -9,21 +9,13 @@ from src.tasks.daily.DailyRoutineTask import DailyRoutineTask
 
 
 class TestDailyActivityInspection(unittest.TestCase):
-    def test_panel_helper_retains_official_scene_position(self):
+    def test_claim_and_inspection_use_the_same_verified_upstream_activity_panel(self):
         task = object.__new__(DailyActivityTask)
-        task.pos = SimpleNamespace(
-            panels=SimpleNamespace(f1=SimpleNamespace(activity=(0.07, 0.42)))
-        )
-        task.openF1panel = Mock()
-        task.operate_click = Mock()
-        task.sleep = Mock()
-        task.wait_panel = Mock(return_value=True)
-        task.ensure_main = Mock()
-        task.log_info = Mock()
-        task.retry_on_action = Mock(side_effect=lambda action, recovery: action())
+        task.open_f1_activity = Mock(return_value=True)
         self.assertTrue(task.open_activity_panel())
-        task.operate_click.assert_called_once_with(0.07, 0.42)
-        task.ensure_main.assert_not_called()
+        task.open_f1_activity.assert_called_once_with()
+        task.open_f1_activity.return_value = False
+        self.assertFalse(task.open_activity_panel())
         self.assertIs(DailyClaimTask.open_activity_panel, BaseStaminaTask.open_activity_panel)
 
     def task(self, texts):

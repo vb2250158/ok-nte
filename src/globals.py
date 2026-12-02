@@ -7,6 +7,7 @@ from types import MethodType
 from ok import Logger
 
 from src.events import BotNotificationMessage, communicate
+from src.game_window import game_window
 from src.runtime.services import RuntimeServices
 
 logger = Logger.get_logger(__name__)
@@ -55,13 +56,16 @@ class Globals:
         communicate.start_success.connect(self._start_runtime_services)
 
     def _start_runtime_services(self, *_):
-        self._runtime_services.start()
+        game_window.start()
+        self._runtime_services.start(preload_models=("target",))
 
     def on_show_main_window(self, main_window) -> None:
         from src.ui.foundation.dialogs import install_confirmation_handler
+        from src.ui.foundation.info_bar import install_info_bar_handler
         from src.ui.foundation.overlay import install_overlay_window
 
         _install_bot_notification_filter(main_window)
+        install_info_bar_handler(main_window)
         main_window.setMinimumSize(1200, 800)
         main_window._confirmation_handler = install_confirmation_handler(main_window)
         install_overlay_window(main_window)
@@ -196,20 +200,23 @@ class Globals:
                 current_record["future"] = future
         return future
 
-    @property
-    def openvino_model_async(self):
-        return self._runtime_services.openvino_model_async
+    def get_openvino_detector(self, model, *, wait=True):
+        return self._runtime_services.get_openvino_detector(model, wait=wait)
 
-    @property
-    def openvino_latency_async(self):
-        return self._runtime_services.openvino_latency_async
-
-    @property
-    def openvino_latest_image(self):
-        return self._runtime_services.openvino_latest_image
+    def replace_openvino_detector(self, model, detector):
+        return self._runtime_services.replace_openvino_detector(model, detector)
 
     def openvino_detect(
-        self, image, sync=False, box=None, threshold=0.5, force=False, mask_regions=None
+        self,
+        image,
+        sync=False,
+        box=None,
+        threshold=0.5,
+        force=False,
+        mask_regions=None,
+        *,
+        model,
+        label=None,
     ):
         return self._runtime_services.openvino_detect(
             image,
@@ -218,22 +225,18 @@ class Globals:
             threshold=threshold,
             force=force,
             mask_regions=mask_regions,
+            model=model,
+            label=label,
         )
 
-    def openvino_clear_cache(self):
-        self._runtime_services.openvino_clear_cache()
+    def openvino_clear_cache(self, model) -> None:
+        self._runtime_services.openvino_clear_cache(model)
+
+    def openvino_available(self, model="target"):
+        return self._runtime_services.available(model)
 
     def ensure_openvino_ready(self, timeout=None) -> bool:
         return self._runtime_services.ensure_openvino_ready(timeout=timeout)
 
-    @property
-    def _openvino_model_async(self):
-        return self._runtime_services._openvino_model_async
-
-    @_openvino_model_async.setter
-    def _openvino_model_async(self, detector) -> None:
-        self._runtime_services._openvino_model_async = detector
-
-    @property
-    def openvino_available(self):
-        return self._runtime_services.openvino_available
+    def release_openvino_model(self, model) -> None:
+        self._runtime_services.release_openvino_model(model)

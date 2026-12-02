@@ -42,8 +42,8 @@ msgstr "Ultimate Key"
 msgid "Your computer's local time when the monthly card will popup, hour in (1-24)"
 msgstr "Your computer's local time when the monthly card will popup, hour in (1-24)"
 
-msgid "[内置代码]"
-msgstr "[Built-in Code]"
+msgid "内置代码"
+msgstr "Built-in Code"
 
 msgid "{combo}: {} 删除成功"
 msgstr "{combo}: {} deleted successfully"
@@ -197,9 +197,6 @@ msgstr "Tap Duration Multiplier"
 
 msgid "点按模式专用。用于微调每次按键的持续时间"
 msgstr "For Tap mode only. Used to fine-tune the duration of each key press."
-
-msgid "编辑名称"
-msgstr "Edit Name"
 
 msgid "自动完成一轮或多轮钓鱼"
 msgstr "Automatically complete one or more rounds of fishing"
@@ -831,8 +828,8 @@ msgstr "Anomaly Furniture"
 msgid "每2小时重新登入"
 msgstr "Re-login every 2 hours"
 
-msgid "除了选择内建存在的 [{combo}] 外,您也可以自己输入名称来建立自己的 [{combo}]。"
-msgstr "In addition to selecting a built-in [{combo}], you can also enter a name to create your own [{combo}]."
+msgid "除了选择内建存在的 [{combo}] 外,您也可以自己输入名称来建立自己的 [文本型{combo}]。"
+msgstr "In addition to selecting a built-in [{combo}], you can also enter a name to create your own [text-based {combo}]."
 
 msgid ""
 "<b>外置代码用法:</b><br>"
@@ -850,6 +847,12 @@ msgstr ""
 
 msgid "九百九十九夜"
 msgstr "999 Nights"
+
+msgid "商店购买"
+msgstr "Store Purchase"
+
+msgid "纽扣商店购买异构单元"
+msgstr "Button Shop: Heterogeneous Unit purchase"
 
 msgid "巧克力火山-底层最左边的篝火"
 msgstr "Chocolate Volcano - Bottom Floor Leftmost Bonfire"
@@ -943,8 +946,9 @@ msgstr ""
 msgid "大世界检测失败: 请检查游戏内 UI 透明度是否已设置为 1.0。"
 msgstr "Overworld detection failed: Please check if the in-game UI opacity has been set to 1.0."
 
-msgid "当前 CPU 不支持 AVX2, 无法运行 OpenVINO 2026 CPU 推理；自动战斗的目标检测将不可用，交战流畅度将受到影响。"
-msgstr "The current CPU does not support AVX2, so OpenVINO 2026 CPU inference cannot be run. Target detection for auto-combat will be unavailable, and combat smoothness will be affected."
+#, python-brace-format
+msgid "当前 CPU 不支持 AVX2, OpenVINO 检测器 {model} 无法启用。"
+msgstr "The current CPU does not support AVX2. OpenVINO detector {model} could not be enabled."
 
 msgid "战斗后等待至时长上限"
 msgstr "Wait until max duration after combat"
@@ -970,8 +974,11 @@ msgstr "Continue Gifting"
 msgid "停止"
 msgstr "Stop"
 
-msgid "在游戏赠礼页点击{}。点击礼物卡片可设定优先级，再次点击取消。"
-msgstr "Click {} on the game gifting page. Click a gift card to set its priority, and click again to cancel."
+msgid "在游戏赠礼页点击{}"
+msgstr "Click {} on the game gifting page"
+
+msgid "点击礼物卡片可设定优先级，再次点击取消"
+msgstr "Click a gift card to set its priority, and click again to cancel"
 
 msgid "赠礼状态"
 msgstr "Gifting Status"
@@ -1125,8 +1132,8 @@ msgstr "Data Management"
 msgid "关闭"
 msgstr "Close"
 
-msgid "[外置代码]"
-msgstr "[External Code]"
+msgid "外置代码"
+msgstr "External Code"
 
 msgid "打开外置代码目录"
 msgstr "Open External Code Folder"
@@ -1248,14 +1255,15 @@ msgstr "Team Scan"
 msgid "提示"
 msgstr "Tips"
 
-msgid "<p><b style=\"color: #d83b01;\">注意：</b>此面板 <b style=\"color: #d83b01;\">不会</b> 在进入战斗或更换阵容时实时自动刷新或同步显示。<br>这是个用于向数据库关联或添加 <b style=\"color: #0078d7;\">角色特征</b> 的工具面板。<br>点击 <b style=\"color: #0078d7;\">{scan_team}</b> 后点击 <b style=\"color: #0078d7;\">关联或添加</b> 特征, 自动战斗时就会识别对应的角色。<br>如果不想管理 <b style=\"color: #0078d7;\">角色特征</b>, 可以直接使用 <b style=\"color: #0078d7;\">{fixed_team}</b> 功能。</p>"
-msgstr "<p><b style=\"color: #d83b01;\">Note:</b> This panel <b style=\"color: #d83b01;\">does NOT</b> automatically refresh or synchronize in real-time when entering combat or changing lineup.<br>This is a tool panel for associating or adding <b style=\"color: #0078d7;\">Character Features</b> to the database.<br>Click <b style=\"color: #0078d7;\">{scan_team}</b> then click <b style=\"color: #0078d7;\">Associate or Add</b> feature, and auto combat will recognize the corresponding characters.<br>If you do not want to manage <b style=\"color: #0078d7;\">Character Features</b>, you can directly use <b style=\"color: #0078d7;\">{fixed_team}</b>.</p>"
+msgid "<p><b style=\"color: #d83b01;\">注意：</b>此面板 <b style=\"color: #d83b01;\">不会</b> 在进入战斗或更换阵容时实时自动刷新或同步显示。<br>这是个用于向数据库关联或添加 [角色特征] 的工具面板。<br>点击 [{scan_team}] 后点击 [关联或添加] 特征, 自动战斗时就会识别对应的角色。<br>如果不想管理 [角色特征], 可以直接使用 [{fixed_team}] 功能。</p>"
+msgstr "<p><b style=\"color: #d83b01;\">Note:</b> This panel <b style=\"color: #d83b01;\">does NOT</b> automatically refresh or synchronize in real-time when entering combat or changing lineup.<br>This is a tool panel for associating or adding [Character Features] to the database.<br>Click [{scan_team}] then click [Associate or Add] feature, and auto combat will recognize the corresponding characters.<br>If you do not want to manage [Character Features], you can directly use [{fixed_team}].</p>"
 
-msgid "<p>用于配置并保存常用的 4 人队伍阵容与出招表, 修改后立即生效。<br>点击 <b style=\"color: #0078d7;\">{apply_preset}</b> 可一键更新应用方案中各角色的出招表 (未选择出招表则保持原配置不变)。<br>开启 <b style=\"color: #0078d7;\">{fixed_preset}</b> 后自动战斗将直接采用此阵容, 无需等待特征识别 (未录入特征的角色亦可直接战斗)。<br>点击 <b style=\"color: #0078d7;\">{fill_scan}</b> 可将上方特征扫描识别出的队伍角色快速填入当前方案。</p>"
-msgstr "<p>Configure and save common 4-character team lineups and combos, effective immediately upon modification.<br>Click <b style=\"color: #0078d7;\">{apply_preset}</b> to update and apply each character's combo in this preset (unselected slots keep original configuration).<br>Enable <b style=\"color: #0078d7;\">{fixed_preset}</b> to directly use this preset lineup in auto combat without waiting for feature recognition (characters without registered features can combat directly).<br>Click <b style=\"color: #0078d7;\">{fill_scan}</b> to quickly fill in the characters recognized from the feature scan above into the current preset.</p>"
+msgid "<p>用于配置并保存常用的 4 人队伍阵容与出招表, 修改后立即生效。<br>方案中的 1~4 号位仅用于 [{fixed_preset}] 功能; 已绑定特征的角色放在哪个号位都可以, 不影响识别。<br>点击 [{apply_preset}] 可一键更新应用方案中各角色的出招表 (未选择出招表则保持原配置不变)。<br>开启 [{fixed_preset}] 后自动战斗将直接采用此阵容, 无需等待特征识别 (未录入特征的角色亦可直接战斗)。<br>点击 [{fill_scan}] 可将上方特征扫描识别出的队伍角色快速填入当前方案。</p>"
+msgstr "<p>Configure and save common 4-character team lineups and combos, effective immediately upon modification.<br>Preset slots 1–4 are only used by the [{fixed_preset}] feature. If a character already has a registered feature, they can occupy any slot without affecting recognition.<br>Click [{apply_preset}] to update and apply each character's combo in this preset (unselected slots keep original configuration).<br>Enable [{fixed_preset}] to directly use this preset lineup in auto combat without waiting for feature recognition (characters without registered features can combat directly).<br>Click [{fill_scan}] to quickly fill in the characters recognized from the feature scan above into the current preset.</p>"
 
-msgid "OpenVINO 单次推理超时，已自动关闭目标检测；重启程序后会重新尝试启用。"
-msgstr "OpenVINO single inference timed out, target detection has been automatically disabled. It will be re-enabled upon restarting the program."
+#, python-brace-format
+msgid "OpenVINO 检测器 {model} 推理超时, 已自动停用。重启程序后将重新尝试启用。"
+msgstr "OpenVINO detector {model} was disabled after an inference timeout. The app will try to enable it again on restart."
 
 msgid "批量删除"
 msgstr "Batch Delete"
@@ -1305,8 +1313,8 @@ msgstr "Character"
 msgid "指令"
 msgstr "Command"
 
-msgid "请先应用外置代码更改后再运行测试."
-msgstr "Please apply external code changes before running the test."
+msgid "请先应用更改后再运行测试."
+msgstr "Please apply the changes before running the test."
 
 msgid "角色工具任务未注册"
 msgstr "Character tool task is not registered"
@@ -1551,3 +1559,291 @@ msgstr "Guitar"
 
 msgid "选择与游戏当前演奏界面一致的乐器"
 msgstr "Choose the instrument shown in-game"
+
+msgid "文件列表已变化, 无法自动更新, 请重新导入."
+msgstr "The file list has changed. Import the package again to update."
+
+msgid "本地源码已修改, 已跳过自动更新."
+msgstr "Local source was edited. Automatic update was skipped."
+
+msgid "本地安装文件缺失, 请重新导入."
+msgstr "Installed files are missing. Import the package again."
+
+msgid "无法读取工坊安装记录, 请检查 workshop_installs.json."
+msgstr "Cannot read workshop installation records. Check workshop_installs.json."
+
+msgid "下载的方案与更新信息不一致, 请刷新工坊后重试."
+msgstr "The downloaded package does not match the update. Refresh the workshop and try again."
+
+msgid "一鍵更新"
+msgstr "Update"
+
+msgid "更新"
+msgstr "Update"
+
+msgid "更新到 {}"
+msgstr "Update to {}"
+
+msgid "已是最新"
+msgstr "Up to date"
+
+msgid "正在更新出招表..."
+msgstr "Updating combos..."
+
+msgid "已更新 {} 份方案, {} 项失败"
+msgstr "Updated {} packages, {} failed"
+
+msgid "更新失败"
+msgstr "Update failed"
+
+msgid "请等待当前导入或导出完成后再更新."
+msgstr "Wait for the current import or export to finish before updating."
+
+msgid "加载失败"
+msgstr "Load failed"
+
+msgid "方案"
+msgstr "Preset"
+
+msgid "重命名"
+msgstr "Rename"
+
+msgid ""
+"角色: {character}\n"
+"出招表: {combo}\n"
+"出错位置: {location}\n"
+"{error_type}: {detail}\n"
+"可能与接口或依赖不兼容, 请至工坊更新方案或将此信息反馈给方案作者."
+msgstr ""
+"Character: {character}\n"
+"Combo List: {combo}\n"
+"Error location: {location}\n"
+"{error_type}: {detail}\n"
+"Possible API or dependency incompatibility. Update the preset in the Workshop or send this information to its author."
+
+msgid "找不到模块加载器"
+msgstr "Module loader not found"
+
+msgid "外置角色模块必须且只能定义一个 BaseChar 子类"
+msgstr "External character module must define exactly one BaseChar subclass"
+
+msgid "角色实现标识重复: {impl_id}"
+msgstr "Duplicate character implementation ID: {impl_id}"
+
+msgid "本次仅刷所选类型及其目标; 成功结束后才按循环模式更新下次目标。"
+msgstr "This run farms only the selected type and target. The cycle mode updates the target for the next run only after a successful finish."
+
+msgid "每次日常仅刷当前目标, 本次不在多个目标间分配体力。\n停用: 下次仍刷当前目标。\n自动循环序号/目标: 成功结束后切到同类型的下一个序号或奖励目标, 末项后回到首项。\n自定义循环: 成功结束后按下方序列更新下次目标; 失败或跳过时不切换。"
+msgstr "Each daily run farms only the current target; stamina is not split between targets in this run.\nDisabled: keep the current target for the next run.\nAuto-cycle IDs/targets: after success, select the next ID or reward target of the same type, wrapping to the first.\nCustom cycle: after success, update the next-run target using the list below. Failed or skipped runs do not advance the cycle."
+
+msgid "按列表顺序轮换, 末项后回到首项; 每次日常只刷一个目标, 下次运行才刷下一个。\n数字是副本序号, 不是次数; 例如「异能升级材料: 1」表示该类型的第1项。\n首次仍刷上方当前目标; 若其不在序列中, 成功后将下次目标设为序列首项; 空序列不切换。"
+msgstr "Rotate in list order, wrapping to the first item. Each daily run farms one target; the next target is farmed on the next run.\nNumbers are dungeon IDs, not run counts. For example, Ability Upgrade Materials: 1 means the first dungeon of that type.\nThe first run uses the current target above. If it is absent from the list, success sets the next-run target to the first list item. An empty list leaves the target unchanged."
+
+#, python-brace-format
+msgid "按今日累计消耗计算, 扣除已消耗体力; 每份奖励{cost}体力, 剩余目标向上取整。\n今日已消耗180体力或活跃度达100时跳过; 体力不足时仅刷可领取的次数。"
+msgstr "Today's total stamina spending target, minus stamina already spent. Each reward costs {cost} stamina; the remaining target is rounded up.\nSkipped if 180 stamina has already been spent today or activity reaches 100. If stamina is low, only affordable rewards are claimed."
+
+msgid "筛选"
+msgstr "Filters"
+
+msgid "阵容关键词"
+msgstr "Lineup keywords"
+
+msgid "输入关键词后按 Enter 添加"
+msgstr "Type a keyword and press Enter"
+
+msgid "移除关键词 {}"
+msgstr "Remove keyword {}"
+
+msgid "展开筛选"
+msgstr "Show filters"
+
+msgid "收起筛选"
+msgstr "Hide filters"
+
+msgid "清空筛选"
+msgstr "Clear filters"
+
+#, python-brace-format
+msgid "已安装: {installed}\n最新版本: {latest}"
+msgstr "Installed: {installed}\nLatest version: {latest}"
+
+#, python-brace-format
+msgid "显示 {} / {} 个方案"
+msgstr "Showing {} / {} packages"
+
+msgid "没有匹配的方案"
+msgstr "No matching packages"
+
+msgid "Cancel"
+msgstr "Cancel"
+
+msgid "异象巡礼"
+msgstr "Anomaly Pilgrimage"
+
+msgid "按目标清单顺序进行异象巡礼"
+msgstr "Complete Anomaly Pilgrimage in the order of the target list"
+
+msgid "目标"
+msgstr "Targets"
+
+msgid "轮换起始日期"
+msgstr "Rotation start date"
+
+msgid "按清单顺序循环, 末项后回到首项; 重复选择表示重复挑战同一目标"
+msgstr "Cycle through the list in order, returning to the first item after the last. Select a target more than once to challenge it repeatedly."
+
+msgid "可选, 格式 YYYY-MM-DD。起始日期所在周为第一周, 每逢周一按清单推进3项。本周已领取次数也计入进度。留空则每次从清单首项开始循环。"
+msgstr "Optional, in YYYY-MM-DD format. The week containing the start date is the first week. Advance three places each Monday after that and count rewards already claimed this week. Leave blank to start at the first item each run."
+
+msgid "每周开始运行日"
+msgstr "Weekly start day"
+
+msgid "仅在所选星期至周日运行, 本周更早的日期会跳过。"
+msgstr "Run from the selected day through Sunday. Earlier days of the week are skipped."
+
+msgid "周一"
+msgstr "Monday"
+
+msgid "周二"
+msgstr "Tuesday"
+
+msgid "周三"
+msgstr "Wednesday"
+
+msgid "周四"
+msgstr "Thursday"
+
+msgid "周五"
+msgstr "Friday"
+
+msgid "周六"
+msgstr "Saturday"
+
+msgid "周日"
+msgstr "Sunday"
+
+
+msgid "Close"
+msgstr "Close"
+
+
+msgid "Drag to reorder"
+msgstr "Drag to reorder"
+
+
+msgid "Failed"
+msgstr "Failed"
+
+
+msgid "Include in this daily routine"
+msgstr "Include in this daily routine"
+
+
+msgid "Name"
+msgstr "Name"
+
+
+msgid "No tasks available."
+msgstr "No tasks available."
+
+
+msgid "Pause"
+msgstr "Pause"
+
+
+msgid "Paused"
+msgstr "Paused"
+
+
+msgid "Pending"
+msgstr "Pending"
+
+
+msgid "Queued"
+msgstr "Queued"
+
+
+msgid "Reset"
+msgstr "Reset"
+
+
+msgid "Resume"
+msgstr "Resume"
+
+
+msgid "Routine settings"
+msgstr "Routine settings"
+
+
+msgid "Run info"
+msgstr "Run info"
+
+
+msgid "Running"
+msgstr "Running"
+
+
+msgid "Select a task to see its settings."
+msgstr "Select a task to see its settings."
+
+
+msgid "Skipped"
+msgstr "Skipped"
+
+
+msgid "Start"
+msgstr "Start"
+
+
+msgid "Stop"
+msgstr "Stop"
+
+
+msgid "Succeeded"
+msgstr "Succeeded"
+
+
+msgid "Task settings"
+msgstr "Task settings"
+
+
+msgid "Value"
+msgstr "Value"
+
+
+msgid "检测到该方案包含外置代码, 是否同时删除对应的代码文件?"
+msgstr ""
+"This preset contains external code. Do you also want to delete the "
+"corresponding code files?"
+
+
+msgid "角色列表"
+msgstr "Characters"
+
+msgid "音轨"
+msgstr "Tracks"
+
+msgid "已选音轨"
+msgstr "Selected tracks"
+
+msgid "选中音符"
+msgstr "Selected notes"
+
+msgid "体力本"
+msgstr "Stamina"
+
+msgid "允许约会目标兜底"
+msgstr "Allow date target fallback"
+
+msgid "支持正则表达式匹配目标名称, 留空时选择顶部可选目标"
+msgstr "Supports regex target matching; blank selects the top available target."
+
+msgid "指定目标找不到或不可用时, 尝试选择顶部可选目标"
+msgstr "If the specified target is missing or unavailable, try the top available target."
+
+msgid "领奖失败时留在副本"
+msgstr "Stay in dungeon on reward claim failure"
+
+msgid "领奖失败时停留在副本并通知"
+msgstr "Stay in the dungeon and notify if reward claiming fails."

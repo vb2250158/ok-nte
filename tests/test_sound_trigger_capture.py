@@ -1,7 +1,11 @@
 import sys
+import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from concurrent.futures import CancelledError
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -37,6 +41,21 @@ class ProcessResolverTests(unittest.TestCase):
             {"htgame.exe", "ntegame.exe"},
         )
         self.assertEqual(name_set(["", None]), set())
+
+    def test_window_capture_uses_its_pid_even_with_another_browser_in_foreground(self):
+        from src.sound_trigger.capture import process_resolver
+
+        with (
+            patch.object(process_resolver, "_window_pid", side_effect=[42, None]),
+            patch.object(process_resolver, "_process_name", return_value="msedge.exe"),
+            patch.object(process_resolver, "_foreground_pid", return_value=100) as foreground,
+            patch.object(process_resolver.psutil, "process_iter") as processes,
+        ):
+            self.assertEqual(process_resolver.resolve_target_pid("msedge.exe", hwnd=123), 42)
+            self.assertIsNone(process_resolver.resolve_target_pid("msedge.exe", hwnd=123))
+
+        foreground.assert_not_called()
+        processes.assert_not_called()
 
 
 class ProcessLoopbackTests(unittest.TestCase):
@@ -122,6 +141,155 @@ class ProcessLoopbackTests(unittest.TestCase):
 
 
 class SoundListenerTests(unittest.TestCase):
+    def test_listener_rebinds_when_the_shared_window_changes(self):
+        from src.game_window import GameWindow, game_window
+        from src.sound_trigger.capture import MODE_PROCESS
+        from src.sound_trigger.SoundListener import SoundListener
+
+        native_window = GameWindow("HTGame.exe")
+        next_window = GameWindow(r"C:\Browser\msedge.exe", 123, False, 25)
+        stop_event = threading.Event()
+        native, next_source, restored = Mock(), Mock(), Mock()
+
+        def publish(window):
+            game_window._current = window
+
+        def wait_for_window(_timeout):
+            self.assertIsNone(game_window.current)
+            publish(next_window)
+
+        native.read.side_effect = lambda **_: publish(None)
+        next_source.read.side_effect = lambda **_: publish(native_window)
+        restored.read.side_effect = lambda **_: stop_event.set()
+        with (
+            patch.object(game_window, "_current", native_window),
+            patch.object(stop_event, "wait", side_effect=wait_for_window) as wait,
+            patch.object(SoundListener, "_load_samples"),
+            patch(
+                "src.sound_trigger.SoundListener.create_capture_source",
+                side_effect=[native, next_source, restored],
+            ) as create_source,
+        ):
+            listener = SoundListener(sample_path="", counter_attack_sample_path="")
+            listener._running = True
+            self.addCleanup(listener._stop_capture)
+            listener._listen_once(stop_event)
+
+        self.assertEqual(
+            create_source.call_args_list,
+            [
+                call(MODE_PROCESS, process_name="HTGame.exe", hwnd=None),
+                call(MODE_PROCESS, process_name="msedge.exe", hwnd=123),
+                call(MODE_PROCESS, process_name="HTGame.exe", hwnd=None),
+            ],
+        )
+        wait.assert_called_once()
+        native.stop.assert_called_once()
+        next_source.stop.assert_called_once()
+
+    def test_context_initializes_before_task_binding_and_preserves_action_throttles(self):
+        from src.sound_trigger.SoundCombatContext import SoundCombatContext
+
+        with (
+            patch.object(SoundCombatContext, "_instance", None),
+            patch("src.sound_trigger.SoundListener.SoundListener"),
+        ):
+            context = SoundCombatContext()
+            try:
+                context.setup(task=None)
+                self.assertTrue(context.is_active)
+                self.assertFalse(context._is_computation_required())
+
+                task = SimpleNamespace(executor=SimpleNamespace(paused=False))
+                dodge, counter = Mock(), Mock()
+                context.update_task(task, dodge_action=dodge, counter_action=counter)
+                self.assertTrue(context._is_computation_required())
+                with patch("src.utils.clock._read_monotonic", return_value=100):
+                    context.trigger.execute_dodge()
+                    context.trigger.execute_dodge()
+                    context.trigger.execute_counter_attack()
+                    context.trigger.execute_counter_attack()
+                dodge.assert_called_once_with()
+                counter.assert_called_once_with()
+
+                context.clear_task_if(task)
+                self.assertFalse(context._is_computation_required())
+            finally:
+                context.shutdown()
+
+    def test_cancelled_initialization_does_not_load_samples(self):
+        from src.sound_trigger.SoundListener import SoundListener
+
+        stop_event = threading.Event()
+        stop_event.set()
+        with patch.object(SoundListener, "_load_and_cache") as load_sample:
+            with self.assertRaises(CancelledError):
+                SoundListener(
+                    sample_path="unused.wav",
+                    counter_attack_sample_path="unused-counter.wav",
+                    initialization_stop_event=stop_event,
+                )
+
+        load_sample.assert_not_called()
+
+    def test_stop_during_decode_cancels_without_cache_or_counter_load(self):
+        from src.sound_trigger.SoundCombatContext import SoundCombatContext
+        from src.sound_trigger.SoundListener import SoundListener
+
+        for fail_during_shutdown in (False, True):
+            with self.subTest(fail_during_shutdown=fail_during_shutdown):
+                stop_event = threading.Event()
+
+                def decode(*args, **kwargs):
+                    stop_event.set()
+                    if fail_during_shutdown:
+                        raise RuntimeError("can't register atexit after shutdown")
+                    return np.ones(100), SoundListener.used_sr
+
+                with tempfile.TemporaryDirectory() as directory:
+                    sample_path = Path(directory) / "dodge.wav"
+                    sample_path.touch()
+                    with (
+                        patch(
+                            "src.sound_trigger.SoundListener.librosa",
+                            SimpleNamespace(load=Mock(side_effect=decode)),
+                        ) as decoder,
+                        patch.object(SoundCombatContext, "_instance", None),
+                    ):
+                        context = SoundCombatContext()
+                        with self.assertRaises(CancelledError):
+                            context.setup(
+                                task=None,
+                                sample_path=str(sample_path),
+                                counter_attack_sample_path=str(Path(directory) / "counter.wav"),
+                                initialization_stop_event=stop_event,
+                            )
+
+                    self.assertFalse(context.is_active)
+                    self.assertIsNone(context.listener)
+                    decoder.load.assert_called_once()
+                    self.assertEqual(list(Path(directory).iterdir()), [sample_path])
+
+    def test_decode_failure_without_stop_preserves_original_error(self):
+        from src.sound_trigger.SoundListener import SoundListener
+
+        error = OSError("simulated decoder failure")
+        with tempfile.TemporaryDirectory() as directory:
+            sample_path = Path(directory) / "dodge.wav"
+            sample_path.touch()
+            with patch(
+                "src.sound_trigger.SoundListener.librosa",
+                SimpleNamespace(load=Mock(side_effect=error)),
+            ):
+                with self.assertRaises(RuntimeError) as raised:
+                    SoundListener(
+                        sample_path=str(sample_path),
+                        counter_attack_sample_path="",
+                        initialization_stop_event=threading.Event(),
+                    )
+
+        self.assertIs(raised.exception.__cause__, error)
+
     def test_missing_sample_file_fails_fast(self):
         from src.sound_trigger.SoundListener import SoundListener
 

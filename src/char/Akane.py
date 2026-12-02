@@ -1,5 +1,5 @@
 from src.char.BaseChar import BaseChar
-from src.combat.planner import ActionIntent, Planner, RoleProfile
+from src.combat.planner import FieldClaim, Planner, RoleProfile
 from src.Labels import Labels
 
 
@@ -11,83 +11,109 @@ class Akane(BaseChar):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.in_ult = None
+        self.in_ult_start = self.clock.UNSET
+        self.skill_2_count = 0
 
     def describe_role(self):
-        return RoleProfile(
-            role=Planner.Role.MAIN_DPS, field_preference=Planner.FieldPreference.MAIN_DPS
-        )
+        return RoleProfile(role=Planner.Role.MAIN_DPS, max_field_time=1.8)
 
     @property
     def skill_down_time(self):
         return 0.01 if self.task._boss_fight else 0.3
 
-    def combat_plan(self, context):
-        ultimate = self.click_ultimate_action()
-        skill = self.click_skill_action(down_time=self.skill_down_time, post_sleep=0.2)
+    def combat_plan(self):
+        plan = self.plan()
+        if self.in_ult():
+            plan.add(FieldClaim.strict(reason="in ultimate"))
+        plan.register(
+            self.cast_skill,
+            name=f"{self}_skill",
+            slot=Planner.ActionSlot.SKILL,
+            tags={Planner.ActionTag.SKILL_ACTION},
+            reason="skill action available",
+            can_execute=self.skill_available,
+            priority_ready=self.skill_available,
+        )
+        plan.register(
+            self.cast_second_skill,
+            name=f"{self}_skill_2",
+            slot=Planner.ActionSlot.SKILL,
+            tags={Planner.ActionTag.SKILL_ACTION},
+            reason="skill action available",
+            can_execute=lambda: self.skill_available() and bool(self.find_skill_2()),
+            priority_ready=self.skill_available,
+        )
+        self.register_ultimate(plan)
+        plan.entry = self.perform_entry
+        return plan
 
-        def entry():
-            if (yield ultimate):
-                yield skill
-                self.in_ult = True
-                yield from self.perform_ult_combo(skill)
+    def perform_entry(self):
+        if not self.in_ult() and self.click_ultimate():
+            self.in_ult_start = self.clock.now()
+            self.cast_skill()
+        if self.in_ult():
+            self.perform_ult_combo()
+        else:
+            self.cast_second_skill()
 
-        return self.plan(skill, ultimate, entry=entry)
+    def cast_skill(self):
+        return self.click_skill(down_time=self.skill_down_time, post_sleep=0.2)
 
-    def perform_ult_combo(self, skill: ActionIntent):
-        skill_count = 0
-        ult_2 = False
-        start = self.now()
-        while skill_count < 2:
+    def cast_second_skill(self):
+        return self.click_skill(down_time=0.01)
+
+    def perform_ult_combo(self):
+        timer = self.clock.timer(timeout=13)
+        while not timer.expired():
+            ult_ended = (
+                self.skill_2_count > 0 and timer.elapsed() > 3 and not self.ultimate_available()
+            )
+            if not ult_ended and (self.skill_2_count > 0 or not self.in_ult(time_offset=2)):
+                ult_ended = self.click_ultimate()
+
+            if ult_ended:
+                self.in_ult_start = self.clock.UNSET
+                self.skill_2_count = 0
+                return
+
             self.click()
+
             if self.skill_available():
                 with self.task.skip_sleep_checks() as skip:
                     skip.sound_combat_context = True
-                    if self.task.wait_until(
-                        lambda: self.task.find_one(Labels.akane_skill_2), time_out=0.5
-                    ):
+                    if self.task.wait_until(self.find_skill_2, time_out=0.5):
                         if self.click_skill():
-                            skill_count += 1
-                            if skill_count < 2:
+                            if not self.task._boss_fight:
                                 self.continues_normal_attack(1)
+                            else:
+                                self.continues_normal_attack(0.25)
+                            self.skill_2_count += 1
                     else:
-                        yield skill.repeat_for_entry()
+                        self.cast_skill()
 
-            if not ult_2 and (skill_count > 0 or self.now() - start > self.ULT_DURATION - 2):
-                ult_2 = self.click_ult_2()
             self.sleep(0.1)
 
-    def click_ult_2(self):
-        if not self.ultimate_available():
-            return False
-        self.logger.info("click ult 2")
-
-        start = self.now()
-        clicked = False
-        while self.ultimate_available():
-            clicked = self.send_ultimate_key()
-            self.click()
-            self.sleep(0.1, checks=self.SleepChecks.NONE)
-
-        if not clicked:
-            return False
-
-        self._wait_ultimate_unfreeze(start)
-        self.in_ult = False
-        return clicked
+    def find_skill_2(self):
+        return self.task.find_one(Labels.akane_skill_2)
 
     def on_combat_end(self, chars):
         super().on_combat_end(chars)
-        self.in_ult = None
+        self.in_ult_start = self.clock.UNSET
+        self.skill_2_count = 0
 
-    def _wait_ultimate_unfreeze(self, start, click=True):
-        if self.in_ult:
-            return super()._wait_ultimate_unfreeze(start, click)
-        wait = 1.5
-        if click:
-            self.continues_normal_attack(wait)
+    @property
+    def ultimate_freeze_wait(self):
+        return None if self.in_ult_start else 1.5
+
+    def in_ult(self, time_offset: float = 0) -> bool:
+        if not self.in_ult_start:
+            return False
+        elif (
+            self.time_elapsed_accounting_for_freeze(self.in_ult_start)
+            > self.ULT_DURATION - time_offset
+        ):
+            self.logger.info("in ult timeout")
+            self.in_ult_start = self.clock.UNSET
+            return False
         else:
-            self.sleep(wait)
-        duration = self.now() - start
-        self.add_freeze_duration(start, duration)
-        return duration
+            return True

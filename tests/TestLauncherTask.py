@@ -8,6 +8,18 @@ from src.tasks.LauncherTask import LauncherTask
 
 
 class TestLauncherTask(unittest.TestCase):
+    def test_update_wait_extends_timeout_by_elapsed_seconds(self):
+        task = object.__new__(LauncherTask)
+        with patch("src.utils.clock._read_monotonic", return_value=100) as read_clock:
+            started = task.clock.now()
+            timer = task.clock.timer(timeout=10)
+            read_clock.return_value = 103
+            task._extend_timeout_for_update(timer, started)
+            read_clock.return_value = 110
+            self.assertFalse(timer.expired())
+            read_clock.return_value = 113
+            self.assertTrue(timer.expired())
+
     def _make_task(self):
         task = object.__new__(LauncherTask)
         task.log_info = Mock()
@@ -50,7 +62,7 @@ class TestLauncherTask(unittest.TestCase):
             "src.tasks.LauncherTask.psutil.process_iter",
             return_value=[Mock(info=proc)],
         ):
-            self.assertEqual((proc, 123), task._find_process_window(LAUNCHER_EXE))
+            self.assertEqual(task._find_process_window(LAUNCHER_EXE), (proc, 123))
 
         task._find_window_for_process.assert_called_once_with(
             proc,

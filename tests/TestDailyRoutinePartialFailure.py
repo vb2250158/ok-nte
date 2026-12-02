@@ -1,45 +1,9 @@
-import ast
-from contextlib import contextmanager
-from enum import StrEnum
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
-
-
-class TaskDisabledException(Exception):
-    pass
-
-
-def load_routine():
-    source = Path(__file__).parents[1] / "src/tasks/daily/DailyRoutineTask.py"
-    tree = ast.parse(source.read_text(encoding="utf-8"))
-    names = {
-        "DailyTaskRegistryAmbiguousError", "DailyRoutineTask", "_RoutineResult",
-        "routine_has_active_tasks", "DAILY_RESULT_TEMPLATE_ZH", "DAILY_RESULT_TEMPLATE_EN",
-        "REPORT_STATES_ZH", "REPORT_STATES_EN",
-    }
-    nodes = []
-    for node in tree.body:
-        if isinstance(node, (ast.ClassDef, ast.FunctionDef)) and node.name in names:
-            nodes.append(node)
-        elif isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id in names for target in node.targets
-        ):
-            nodes.append(node)
-    namespace = {
-        "NTEOneTimeTask": type("NTEOneTimeTask", (), {"run": lambda self: None}),
-        "BaseNTETask": type("BaseNTETask", (), {}),
-        "TaskDisabledException": TaskDisabledException,
-        "AnomalyHunter": SimpleNamespace(STOP_REASONS={"hard_stop"}),
-        "contextmanager": contextmanager,
-        "StrEnum": StrEnum,
-    }
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), namespace)
-    return namespace["DailyRoutineTask"]
-
-
-DailyRoutineTask = load_routine()
+from unittest.mock import Mock, patch
+from ok import TaskDisabledException
+from src.tasks.daily.DailyRoutineTask import DailyRoutineTask
+from src.tasks.AnomalyHunter import AnomalyHunter
 
 
 class TestDailyRoutinePartialFailure(unittest.TestCase):
@@ -52,6 +16,11 @@ class TestDailyRoutinePartialFailure(unittest.TestCase):
             child.name = name
             child.enabled = False
             child.running = False
+            child.info_clear = Mock()
+            child.info_set = Mock()
+            child.do_run = Mock(return_value=True)
+            child.sleep_check_interval = 0.1
+            child.config = {}
             children[name] = child
         registry = list(children.values())
         if duplicate:
@@ -65,22 +34,27 @@ class TestDailyRoutinePartialFailure(unittest.TestCase):
         ])
         routine.scene = Mock()
         routine.config = {}
-        routine.current_task_key = None
+        routine.task_status = {}
+        routine.single_task_request = None
+        routine.sleep_check_interval = 1
+        routine._active_routine_task = None
+        routine.daily_task_config = Mock(return_value={})
+        routine._app = None
         routine.is_chinese = Mock(return_value=False)
         for name in (
             "log_info", "log_warning", "log_error", "log_bot_info", "screenshot",
             "info_set", "ensure_main", "disable",
         ):
             setattr(routine, name, Mock())
-        result_type = DailyRoutineTask._execute_routine_item.__globals__["_RoutineResult"]
-        routine._run_routine_task = Mock(return_value=result_type.SUCCESS)
+        real_execute = routine._run_routine_task
+        routine._run_routine_task = Mock(wraps=real_execute)
         return routine, children
 
     def test_normal_bad_normal_keeps_successes_and_reports_failure(self):
         routine, children = self.routine()
         self.assertFalse(routine.do_run())
         self.assertEqual(routine.task_status, {
-            "success": ["first", "last"], "failed": ["bad"], "skipped": [], "pending": [],
+            "first": "success", "bad": "failed", "last": "success",
         })
         self.assertEqual(
             routine._run_routine_task.call_args_list,
@@ -126,40 +100,36 @@ class TestDailyRoutinePartialFailure(unittest.TestCase):
         self.assertIs(raised.exception, error)
 
     def test_cancel_and_hard_stop_do_not_run_successors(self):
-        for reason in ("cancelled", "hard_stop"):
+        for reason in ("cancelled", "hunter_treasure_navigation_failed_no_retry"):
             with self.subTest(reason=reason):
-                routine, _ = self.routine(duplicate=False)
-                result_type = routine._run_routine_task.return_value
+                routine, children = self.routine(duplicate=False)
                 error = TaskDisabledException(reason)
-                routine._run_routine_task.side_effect = [result_type, error]
-                with self.assertRaises(TaskDisabledException) as raised:
+                children["bad"].do_run.side_effect = error
+                with patch.object(DailyRoutineTask.__bases__[0], "run"), self.assertRaises(TaskDisabledException) as raised:
                     routine.run()
                 self.assertIs(raised.exception, error)
                 self.assertEqual(routine._run_routine_task.call_count, 2)
-                self.assertEqual(routine.task_status["success"], ["first"])
-                self.assertEqual(routine.task_status["pending"], ["bad", "last"])
-                self.assertEqual(routine.disable.call_count, int(reason == "hard_stop"))
+                self.assertEqual(routine.task_status, {"first": "success"})
+                self.assertEqual(routine.disable.call_count, int(reason in AnomalyHunter.STOP_REASONS))
 
     def test_disabled_bad_item_does_not_become_failure(self):
         routine, _ = self.routine()
         routine.normalize_items.return_value[1]["enabled"] = False
         self.assertTrue(routine.do_run())
-        self.assertEqual(routine.task_status["skipped"], ["bad"])
-        self.assertEqual(routine.task_status["failed"], [])
+        self.assertNotIn("bad", routine.task_status)
+        self.assertNotIn("failed", routine.task_status.values())
 
     def test_missing_task_preserves_skip_contract(self):
         routine, _ = self.routine(duplicate=False)
         routine.get_tasks.return_value.pop(1)
         self.assertTrue(routine.do_run())
-        self.assertEqual(routine.task_status["skipped"], ["bad"])
+        self.assertEqual(routine.task_status["bad"], "skipped")
 
     def test_child_failure_preserves_existing_partial_failure_contract(self):
-        routine, _ = self.routine(duplicate=False)
-        result_type = routine._run_routine_task.return_value
-        routine._run_routine_task.side_effect = [result_type, RuntimeError("child"), result_type]
+        routine, children = self.routine(duplicate=False)
+        children["bad"].do_run.side_effect = RuntimeError("child")
         self.assertFalse(routine.do_run())
-        self.assertEqual(routine.task_status["success"], ["first", "last"])
-        self.assertEqual(routine.task_status["failed"], ["bad"])
+        self.assertEqual(routine.task_status, {"first": "success", "bad": "failed", "last": "success"})
 
     def test_active_context_restores_config_and_owner_on_cancellation(self):
         routine, children = self.routine(duplicate=False)

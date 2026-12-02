@@ -1,4 +1,3 @@
-import time
 from dataclasses import dataclass
 from enum import Enum
 
@@ -11,7 +10,7 @@ from src.Labels import Labels
 from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.flow.scene_flow import SceneReplan, StepFailure, StepPolicy
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
-from src.ui.task_icons import Icon
+from src.ui.icons import task_icon
 from src.utils import image_utils as iu
 
 
@@ -52,8 +51,9 @@ class FishingTask(NTEOneTimeTask, BaseNTETask):
         super().__init__(*args, **kwargs)
         self.name = "自动钓鱼"
         self.description = "自动完成一轮或多轮钓鱼"
+        self.icon = task_icon("fish")
         self.group_name = "都市闲趣"
-        self.group_icon = Icon.GAME
+        self.group_icon = task_icon("city_fun")
         self.add_rounds_config()
         self.default_config.update(
             {
@@ -344,31 +344,31 @@ class FishingTask(NTEOneTimeTask, BaseNTETask):
         session.interrupted_control_round = None
 
     def control_until_finish(self):
-        start_check_time = time.time() + 1
-        deadline = time.time() + self.CONTROL_TIMEOUT
-        bait_visible_since = 0
+        check_timer = self.clock.timer(timeout=1)
+        timer = self.clock.timer(timeout=self.CONTROL_TIMEOUT)
+        bait_visible_since = self.clock.UNSET
         try:
-            while time.time() < deadline:
+            while not timer.expired():
                 state = self.detect_fishing_bar_state()
                 if self.is_valid_bar_state(state):
                     self.apply_bar_control(state)
                 else:
                     self._clear_bar_key_if_hold_mode()
 
-                if time.time() > start_check_time:
+                if check_timer.expired():
                     self.scene_flow.safe_point()
                     if self.has_success_overlay():
                         return True
                     if self.has_fish_start():
-                        if bait_visible_since == 0:
-                            bait_visible_since = time.time()
-                        elif time.time() - bait_visible_since > self.STALLED_BAIT_SECONDS:
+                        if not bait_visible_since:
+                            bait_visible_since = self.clock.now()
+                        elif self.clock.now() - bait_visible_since > self.STALLED_BAIT_SECONDS:
                             return False
                     else:
-                        bait_visible_since = 0
+                        bait_visible_since = self.clock.UNSET
 
                 self.sleep(0.01)
-                if time.time() > deadline:
+                if timer.expired():
                     self.log_warning("溜鱼状态超时")
                     raise WaitFailedException()
         finally:
@@ -429,11 +429,10 @@ class FishingTask(NTEOneTimeTask, BaseNTETask):
         settle_time=1.0,
         raise_if_not_found=True,
     ):
-        if range is None:
-            range = (0.641, 0.610, 0.713, 0.698)
+        confirm_range = (0.641, 0.610, 0.713, 0.698) if range is None else range
         return super().wait_click_confirm(
             pre_action=pre_action,
-            range=range,
+            range=confirm_range,
             on_found=on_found,
             time_out=time_out,
             settle_time=settle_time,
@@ -471,7 +470,7 @@ class FishingTask(NTEOneTimeTask, BaseNTETask):
             self.apply_bar_control_hold(state)
 
     def apply_bar_control_hold(self, state: dict):
-        pointer_center, pointer_width, zone_center, zone_width = self._bar_metrics(state)
+        pointer_center, pointer_width, zone_center, _ = self._bar_metrics(state)
         error = pointer_center - zone_center
         abs_error = abs(error)
         deadzone = max(2, int(pointer_width * 3))

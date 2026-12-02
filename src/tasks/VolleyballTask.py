@@ -4,9 +4,64 @@ from src.Labels import Labels
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
 from src.tasks.RecordTask import RecordTask
 from src.tasks.trigger.SkipDialogTask import SkipDialogTask
+from src.ui.icons import task_icon
+from src.utils import html_format as html
 
-INST = "进入比赛后开始任务"
-EN_INST = "Start the mission after entering the game"
+INST = html.join(
+    html.line(f"<b>刷经验</b> {html.inline('— 进入比赛后开始', '#9AA0A6')}"),
+    html.line(
+        "局内自动接传球、移动与扣球, 结束后自动点击「重新开始」循环刷经验",
+        indent=1,
+    ),
+    html.gap(),
+    html.line(f"<b>自动闯关</b> {html.inline('— 进入比赛后开始', '#9AA0A6')}"),
+    html.line(
+        "局内自动操作, 结算满 3 星自动点击「下一关」, 未满 3 星则「重新开始」重试",
+        indent=1,
+    ),
+    html.gap(),
+    html.line(f"<b>自动周赛</b> {html.inline('— 在选择球员界面开始', '#9AA0A6')}"),
+    html.ol(
+        f"{html.inline('首次使用请勿事先选择球员', '#FF5555', bold=True)} "
+        "(需保留空位以触发录制), 开始后等待弹窗提示, "
+        "按指引依次点击球员 1、球员 2 (<b>请勿点击「开始比赛」</b>)",
+        "录制完成后将自动开始并推进周赛; 如需更换球员, 可点击配置中的「重置记录」",
+        "默认仅自动发球与扣球; 如需自动接球/传球, 请开启子配置「复读接球/传球」",
+    ),
+)
+
+EN_INST = html.join(
+    html.line(f"<b>Farm EXP</b> {html.inline('— Start after entering a match', '#9AA0A6')}"),
+    html.line(
+        "Automatically receives, passes, moves, and spikes, then clicks [Restart] "
+        "after each match to repeat.",
+        indent=1,
+    ),
+    html.gap(),
+    html.line(
+        "<b>Auto Challenge</b> "
+        f"{html.inline('— Start after entering a match', '#9AA0A6')}"
+    ),
+    html.line(
+        "Plays automatically. Clicks [Next] after earning 3 stars or [Restart] to retry.",
+        indent=1,
+    ),
+    html.gap(),
+    html.line(
+        "<b>Auto Weekly Contest</b> "
+        f"{html.inline('— Start on the player selection screen', '#9AA0A6')}"
+    ),
+    html.ol(
+        f"{html.inline('Do not pre-select players on first use', '#FF5555', bold=True)} "
+        "(leave slots empty to trigger recording). After starting, wait for the prompt, "
+        "then follow the instructions to click Player 1 and Player 2 in order "
+        "(<b>do not click [Start Match]</b>)",
+        "After recording, the task automatically starts and advances matches. "
+        "Use [Reset Record] in settings if you need to re-select players",
+        "Only auto-serve and auto-spike are enabled by default. "
+        "Enable [Repeat Receive/Pass] if you also want automatic receiving and passing",
+    ),
+)
 
 RECORD_INS = (
     "记录点击球员的操作，分为两个步骤：\n1. 点击球员1\n2. 点击球员2\n\n※ 请勿点击[开始比赛]"
@@ -20,8 +75,7 @@ EN_RECORD_INS = (
 )
 
 RECORD_NOTIFICATION = (
-    "未找到已录制的操作。在可以选择球员时将会出现录制提示\n"
-    "请按照指引，仔细完成操作录制。"
+    "未找到已录制的操作。在可以选择球员时将会出现录制提示\n请按照指引, 仔细完成操作录制。"
 )
 
 EN_RECORD_NOTIFICATION = (
@@ -42,11 +96,13 @@ class VolleyballTask(NTEOneTimeTask, RecordTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "排球之星"
+        self.icon = task_icon("vball")
         self.group_name = "都市闲趣"
+        self.group_icon = task_icon("city_fun")
         self.default_config.update(
             {
                 self.CONF_MODE: self.MODE_EXP,
-                self.CONF_REPEAT_RECEIVE_PASS: True,
+                self.CONF_REPEAT_RECEIVE_PASS: False,
             }
         )
         self.config_type.update(
@@ -63,9 +119,10 @@ class VolleyballTask(NTEOneTimeTask, RecordTask):
                 }
             }
         )
-        self.instructions = INST if self.is_chinese() else EN_INST
+        self.instructions = (INST, EN_INST)
         self.sleep_check_interval = 0.2
         self._play_count = 0
+        self._wc_next = False
         self.RECORD_NOTIFICATION = (
             RECORD_NOTIFICATION if self.is_chinese() else EN_RECORD_NOTIFICATION
         )
@@ -101,7 +158,8 @@ class VolleyballTask(NTEOneTimeTask, RecordTask):
         while True:
             if self.find_exit():
                 if not in_game:
-                    self.log_info("game begin")
+                    self._wc_next = False
+                    self.log_info("round begin")
                     in_game = True
                     self.wait_until(self.find_exit, settle_time=1, time_out=1.5)
                     if self.is_service():
@@ -120,6 +178,8 @@ class VolleyballTask(NTEOneTimeTask, RecordTask):
 
                 key, switch_key = self.play_once(key, switch_key)
             else:
+                if in_game:
+                    self.log_info("round end")
                 in_game = False
                 self.handle_match_end()
                 skip_task.check_skip()
@@ -142,10 +202,6 @@ class VolleyballTask(NTEOneTimeTask, RecordTask):
                 if self.send_key(key, interval=0.5):
                     self._play_count += 1
                     return ("j" if switch_key else "k"), not switch_key
-            case (self.MODE_SUP, _):
-                pass
-            case (self.MODE_WC, _):
-                pass
         return key, switch_key
 
     def handle_match_end(self):
@@ -166,10 +222,9 @@ class VolleyballTask(NTEOneTimeTask, RecordTask):
                         )
                 if box:
                     self.operate_click(box, after_sleep=0.5)
-            case self.MODE_SUP:
-                pass
             case self.MODE_WC:
                 if box := self.find_one(Labels.volleyball_wc_next):
+                    self._wc_next = True
                     self.operate_click(box, after_sleep=0.5)
                 elif wc_start := self.find_one(
                     Labels.volleyball_wc_start, horizontal_variance=0.05, vertical_variance=0.05
@@ -182,7 +237,7 @@ class VolleyballTask(NTEOneTimeTask, RecordTask):
                         )
                         self.sleep(1)
                     self.operate_click(wc_start, after_sleep=0.5)
-                else:
+                elif self._wc_next:
                     self.click(0.9859, 0.9764, interval=1)
 
     def is_service(self):

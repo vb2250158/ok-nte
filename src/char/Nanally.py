@@ -1,9 +1,5 @@
-import time
-
 from src.char.BaseChar import BaseChar
 from src.combat.planner import (
-    ActionIntent,
-    CombatContext,
     Planner,
     RoleProfile,
 )
@@ -19,36 +15,32 @@ class Nanally(BaseChar):
     def describe_role(self):
         return RoleProfile(
             role=Planner.Role.MAIN_DPS,
-            field_preference=Planner.FieldPreference.MAIN_DPS,
             max_field_time=1.5,
         )
 
-    def combat_plan(self, context):
-        skill = self.click_skill_action()
-        ultimate = self.click_ultimate_action()
+    def combat_plan(self):
+        plan = self.plan()
+        self.register_skill(plan)
+        self.register_ultimate(plan)
+        plan.entry = self.perform_entry
+        return plan
 
-        def entry():
-            yield skill
-            if (yield ultimate):
-                self.perform_in_ult(context, skill)
+    def perform_entry(self):
+        self.click_skill()
+        if self.click_ultimate():
+            self.perform_in_ult()
 
-        return self.plan(
-            skill,
-            ultimate,
-            entry=entry,
-        )
-
-    def perform_in_ult(self, context: CombatContext, skill: ActionIntent):
-        start = time.time()
+    def perform_in_ult(self):
+        start = self.clock.now()
         skill_used = False
-        while (elapsed := time.time() - start) < 6:
+        while (elapsed := self.clock.now() - start) < 6:
             if elapsed > 1 and not self.ultimate_available(False):
                 break
-            if not skill_used and context.is_action_allowed(self, skill):
+            if not skill_used:
                 skill_used = self.click_skill()
             self.normal_attack()
             self.sleep(0.2)
         return skill_used
-    
+
     def on_combat_end(self, chars):
         self.switch_other_char()

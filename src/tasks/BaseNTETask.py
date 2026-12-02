@@ -3,7 +3,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, List
 
 from ok import (
@@ -27,6 +27,7 @@ from src.tasks.mixin.OgMixin import OgMixin
 from src.tasks.mixin.RoundMixin import RoundMixin
 from src.tasks.mixin.SceneFlowMixin import SceneFlowMixin
 from src.tasks.mixin.VisionMixin import VisionMixin
+from src.utils import clock
 from src.utils import image_utils as iu
 from src.utils import vision_utils as vu
 from src.utils.log_gate import LogGateMixin
@@ -37,7 +38,7 @@ from src.patches.featureset_stall_patch import (
 )
 
 logger = Logger.get_logger(__name__)
-stamina_re = re.compile(r"(\d+)/(\d+)")
+stamina_re = re.compile(r"(?<!\d)(\d++)/(\d++)")
 MSG_MAIN_DETECTION_FAILED = (
     "主界面检测失败。建议操作: \n"
     "1. 关闭显卡滤镜与锐化功能；\n"
@@ -71,6 +72,7 @@ class BaseNTETask(
     LogGateMixin,
     BaseTask,
 ):
+    clock = clock
     CONF_CLAIM_REWARD_COUNT = "领取奖励次数"
     DEFAULT_MOVE = False
     LOGIN_CLICK_LIMIT = 5
@@ -84,12 +86,25 @@ class BaseNTETask(
         self.sound_config = self.get_global_config("Sound Trigger Config")
         self.pos = PositionMap(self)
         self._init_char_ui_state()
-        self.next_monthly_card_start = 0
+        self.next_monthly_card_start: datetime | None = None
+        self._last_interval_action_time: dict[Any, clock.TimePoint] = {}
         self._login_wait_started = None
         self._login_click_count = 0
-        self._last_interval_action_time = {}
         self._action_interval_lock = threading.Lock()
         self.scene_flow.interrupt(self.check_monthly_card, self.handle_monthly_card)
+
+    @property
+    def instructions(self) -> str | None:
+        """Resolve a (Chinese, English) pair using the current app language."""
+        text = self._instructions
+        if isinstance(text, tuple):
+            chinese, english = text
+            return chinese if self.is_chinese() else english
+        return text
+
+    @instructions.setter
+    def instructions(self, text: str | tuple[str, str] | None) -> None:
+        self._instructions = text
 
     def log_bot_info(self, message: str, **kwargs) -> None:
         """Log and notify locally and through the enabled external providers."""
@@ -151,13 +166,18 @@ class BaseNTETask(
         threshold: float = 0.7,
         force: bool = False,
         mask_regions=None,
+        *,
+        model: str = "target",
+        label: str | None = None,
     ) -> List[Box] | None:
+        """Run the selected model and optionally filter detections by class label."""
         if og.my_app is None:
             return []
+        box_name = f"openvino_{model}"
         if box is None:
-            box = self.box_of_screen(0, 0, 1, 1, name="openvino")
+            box = self.box_of_screen(0, 0, 1, 1, name=box_name)
         else:
-            box.name = "openvino"
+            box.name = box_name
         self.draw_boxes(boxes=box, color="blue")
         if frame is None:
             frame = self.frame
@@ -168,25 +188,28 @@ class BaseNTETask(
             threshold=threshold,
             force=force,
             mask_regions=mask_regions,
+            model=model,
+            label=label,
         )
         if results:
             self.draw_boxes(boxes=results, color="red")
         return results
 
-    def openvino_clear_cache(self):
+    def openvino_clear_cache(self, model: str = "target"):
         """清空缓存"""
         if og.my_app is None:
             return
-        og.my_app.openvino_clear_cache()
+        og.my_app.openvino_clear_cache(model)
 
-    def get_last_openvino_image(self):
+    def get_last_openvino_image(self, model: str = "target"):
         if og.my_app is None:
             return None
-        return getattr(og.my_app, "openvino_latest_image", None)
+        detector = og.my_app.get_openvino_detector(model, wait=False)
+        return detector.latest_image if detector is not None else None
 
-    @property
-    def openvino_available(self):
-        return getattr(og.my_app, "openvino_available", None)
+    def openvino_available(self, model: str = "target") -> bool | None:
+        app = og.my_app
+        return app.openvino_available(model) if app is not None else None
 
     def ensure_openvino_ready(self, timeout=None) -> bool:
         app = getattr(og, "my_app", None)
@@ -194,7 +217,7 @@ class BaseNTETask(
             return False
         ensure = getattr(app, "ensure_openvino_ready", None)
         if not callable(ensure):
-            return bool(self.openvino_available)
+            return bool(self.openvino_available())
         return bool(ensure(timeout=timeout))
 
     def _hwnd_window(self):
@@ -351,8 +374,8 @@ class BaseNTETask(
             return True
         # action_name must be a stable identifier, not a dynamic value.
         with self._action_interval_lock:
-            now = time.time()
-            last_time = self._last_interval_action_time.get(action_name, 0)
+            now = self.clock.now()
+            last_time = self._last_interval_action_time.get(action_name, self.clock.UNSET)
             if now - last_time < interval:
                 return False
             self._last_interval_action_time[action_name] = now
@@ -444,7 +467,7 @@ class BaseNTETask(
 
         if self.scene is not None:
             state, timestamp = self.scene.get_is_in_team_record()
-            if state and (to_sleep := 0.5 - (time.time() - timestamp)) > 0:
+            if state and (to_sleep := 0.5 - (self.clock.now() - timestamp)) > 0:
                 self.sleep(to_sleep)
 
         arr = self._update_char_ui_offset()
@@ -477,7 +500,6 @@ class BaseNTETask(
     def check_mini_map_arrow(self) -> list[dict]:
         frame = self.frame
         box = self.box_of_screen(0.0691, 0.1083, 0.0949, 0.1493, name="in_world")
-        # now = time.time()
         res, _ = self.find_rotated_template(
             Labels.mini_map_arrow,
             box=box,
@@ -488,7 +510,7 @@ class BaseNTETask(
                 cropped, threshold=200, to_bgr=False
             ),
         )
-        # self.log_debug(f"in_world {res}, cost {time.time() - now} ms")
+        # self.log_debug(f"in_world {res}, cost {self.clock.now() - now} ms")
         return res
 
     def in_team_and_world(self):
@@ -786,6 +808,31 @@ class BaseNTETask(
         box = box.copy(y_offset=y, width_offset=w, height_offset=-y)
         return self.find_one(Labels.teleport, box=box)
 
+    def open_map(self, zoom="mid"):
+        self.wait_until(
+            lambda: self.find_one(Labels.map_zoom_in),
+            time_out=30,
+            pre_action=lambda: self.send_key("m", interval=2),
+            raise_if_not_found=True,
+        )
+        self.sleep(1)
+
+        if zoom is None:
+            return
+
+        if isinstance(zoom, str):
+            if zoom == "max":
+                self.operate_click(0.050, 0.372)
+            elif zoom == "mid":
+                self.operate_click(0.050, 0.526)
+            elif zoom == "low":
+                self.operate_click(0.050, 0.590)
+            elif zoom == "min":
+                self.operate_click(0.050, 0.680)
+        elif callable(zoom):
+            zoom()
+        self.sleep(0.5)
+
     def _execute_map_teleport(self, find_func, zoom="mid", time_out=5):
         """
         通用的地图传送核心逻辑
@@ -795,25 +842,7 @@ class BaseNTETask(
         """
         # 1. 确保在主界面并打开地图
         self.ensure_main()
-        self.wait_until(
-            lambda: self.find_one(Labels.map_city_tycoon_activities),
-            time_out=10,
-            pre_action=lambda: self.send_key("m", interval=2),
-            raise_if_not_found=True,
-        )
-
-        if zoom is not None:
-            self.sleep(0.5)
-            if isinstance(zoom, str):
-                if zoom == "max":
-                    self.operate_click(0.050, 0.372)
-                elif zoom == "mid":
-                    self.operate_click(0.050, 0.525)
-                elif zoom == "min":
-                    self.operate_click(0.050, 0.680)
-            elif callable(zoom):
-                zoom()
-            self.sleep(0.5)
+        self.open_map(zoom=zoom)
 
         # 2. 执行传入的自定义查找策略
         teleport = self.wait_until(find_func, time_out=time_out, raise_if_not_found=True)
@@ -827,17 +856,24 @@ class BaseNTETask(
             max_conf = 0
             max_box = None
             for feature_name in to_find:
-                feature = self.find_sift_feature(feature_name, box=box)
+                feature = self.find_one_scaled(
+                    feature_name,
+                    box=box,
+                    scale_range=(0.9, 1.0),
+                    scale_step=0.05,
+                    threshold=0.7,
+                    use_gray_scale=True,
+                )
                 if feature and feature.confidence > max_conf:
                     max_conf = feature.confidence
                     max_box = feature
             if max_box:
-                self.operate_click(box, after_sleep=1)
+                self.operate_click(max_box, after_sleep=1)
         self.click_traval_button()
 
         return teleport
 
-    def click_nearest_map_teleport(self, zoom="mid", threshold=0.7, time_out=5):
+    def click_nearest_map_teleport(self, zoom="low", threshold=0.7, time_out=5):
         """
         从屏幕中心向外延展搜索，点击最近的传送点
         """
@@ -870,7 +906,7 @@ class BaseNTETask(
             find_func=find_nearest_teleport, zoom=zoom, time_out=time_out
         )
 
-    def click_map_teleport(self, box, zoom="mid", threshold=0.7, time_out=5):
+    def click_map_teleport(self, box, zoom="low", threshold=0.7, time_out=5):
         """
         在指定的 box 区域内搜索并点击传送点
         :param box: Box 对象，指定查找的固定范围
@@ -885,6 +921,13 @@ class BaseNTETask(
         return self._execute_map_teleport(
             find_func=find_teleport_in_box, zoom=zoom, time_out=time_out
         )
+
+    def teleport_on_spot(self, zoom="mid"):
+        self.ensure_main()
+        self.open_map(zoom=zoom)
+        self.operate_click(0.5, 0.5, action_name="click_map_teleport")
+        self.sleep(0.5)
+        return self.click_traval_button(raise_if_not_found=False)
 
     def click_traval_button(self, travel_btn=None, raise_if_not_found=True):
         if not isinstance(travel_btn, Box):
@@ -961,6 +1004,20 @@ class BaseNTETask(
         self.sleep(0.5)
         return result
 
+    def openF4panel(self):
+        def action():
+            if self.is_in_team():
+                self.send_key("f4", after_sleep=1)
+                self.log_info("send f4 key to open the panel")
+            return self.wait_panel(Labels.f4_panel)
+
+        result = self.retry_on_action(action, self.ensure_main)
+        if not result:
+            self.log_error("can't find panel, make sure f4 is the hotkey for panel", notify=True)
+            raise CannotFindException("can't find panel, make sure f4 is the hotkey for panel")
+        self.sleep(0.5)
+        return result
+
     def openF5panel(self):
         def action():
             if self.is_in_team():
@@ -989,21 +1046,34 @@ class BaseNTETask(
         self.sleep(0.5)
         return result
 
-    def wait_panel(self, feature, box=None, threshold=0.7, time_out=5):
+    def wait_panel(
+        self,
+        feature,
+        box=None,
+        threshold=0.7,
+        time_out=5,
+        horizontal_variance=0,
+        vertical_variance=0,
+    ):
         result = self.wait_until(
-            lambda: self.find_one(feature, box=box, threshold=threshold),
+            lambda: self.find_one(
+                feature,
+                box=box,
+                threshold=threshold,
+                horizontal_variance=horizontal_variance,
+                vertical_variance=vertical_variance,
+            ),
             time_out=time_out,
             settle_time=0.5,
         )
         logger.info(f"found {feature} {result}")
         return result
 
-    def ensure_main(self, esc=True, in_world=False, time_out=30):
-        self.info_set("current task", f"wait main esc={esc}")
+    def ensure_main(self, esc=True, in_world=False, check_exit=False, time_out=30):
         if not self.scene.logged_in():
             time_out = 600
         if not self.wait_until(
-            lambda: self.is_main(esc=esc, in_world=in_world),
+            lambda: self.is_main(esc=esc, in_world=in_world, check_exit=check_exit),
             time_out=time_out,
             raise_if_not_found=False,
             settle_time=0.25,
@@ -1014,16 +1084,16 @@ class BaseNTETask(
             self.log_error(msg, notify=True)
             raise CannotFindException(msg)
         self.sleep(0.5)
-        self.info_set("current task", None)
 
-    def is_main(self, esc=True, in_world=True):
-        in_team_or_world = False
+    def is_main(self, esc=True, in_world=True, check_exit=False):
         if in_world:
             in_team_or_world = bool(self.in_team_and_world())
         else:
             in_team_or_world = bool(self.is_in_team())
         if in_team_or_world:
             self.scene.set_logged_in()
+            if check_exit and self.find_exit():
+                self.exit_anomaly()
             return True
         # Monthly card / login are side-effect recoveries only. Never treat them as
         # "on main": wait_login() returns True whenever scene.logged_in() even if
@@ -1031,7 +1101,7 @@ class BaseNTETask(
         # tip 224b274: ensure_main succeeded in ~0.8s while is_in_team stayed false,
         # so openF1/F2 never sent keys — stuck on ESC apps / mail).
         if self.handle_monthly_card(log=False):
-            return False
+            return
         if not self.scene.logged_in():
             self.wait_login()
             return False
@@ -1043,36 +1113,40 @@ class BaseNTETask(
         return self.find_one(Labels.monthly_card)
 
     def check_monthly_card(self):
-        if self.next_monthly_card_start > 0:
-            if (
-                0 < time.time() - self.next_monthly_card_start < 120
-                and not self.is_in_team()
-                and self.find_monthly_card()
-            ):
-                return True
+        if (
+            self.next_monthly_card_start is not None
+            and 0 < (datetime.now(UTC) - self.next_monthly_card_start).total_seconds() < 120
+            and not self.is_in_team()
+            and self.find_monthly_card()
+        ):
+            return True
         return False
 
     def handle_monthly_card(self, log=True):
         monthly_card = self.find_monthly_card()
         if monthly_card is not None:
             self.log_info("monthly_card found click")
-            deadline = time.time() + 20
-            settle = -1
-            while time.time() < deadline:
+            timer = self.clock.timer(timeout=20)
+            settle = self.clock.UNSET
+            while not timer.expired():
                 if self.find_monthly_card():
                     self.operate_click(0.50, 0.89, after_sleep=2)
-                    settle = -1
+                    settle = self.clock.UNSET
                     continue
                 if self.find_one(Labels.reward_popup):
                     self.send_key("esc", after_sleep=2)
-                    settle = -1
+                    settle = self.clock.UNSET
                     continue
-                if settle < 0:
-                    settle = time.time()
-                elif time.time() - settle > 2:
+                if not settle:
+                    settle = self.clock.now()
+                elif self.clock.now() - settle > 2:
                     break
             else:
-                raise WaitFailedException()
+                self.wait_until(
+                    self.is_in_team,
+                    post_action=lambda: self.send_key("esc", after_sleep=2),
+                    raise_if_not_found=True,
+                )
             self.set_check_monthly_card(next_day=True)
         elif log:
             self.log_warning_gated("monthly_card not found")
@@ -1088,12 +1162,13 @@ class BaseNTETask(
                 next_four_am += timedelta(days=1)
             next_monthly_card_start_date_time = next_four_am - timedelta(seconds=30)
             # Subtract 1 minute from the next 4 o'clock in the morning
-            self.next_monthly_card_start = next_monthly_card_start_date_time.timestamp()
+            # Resolve the scheduled local date with OS timezone rules, including DST.
+            self.next_monthly_card_start = next_monthly_card_start_date_time.astimezone(UTC)
             logger.info(
                 "set next monthly card start time to {}".format(next_monthly_card_start_date_time)
             )
         else:
-            self.next_monthly_card_start = 0
+            self.next_monthly_card_start = None
 
     def wait_login(self):
         if self.scene.logged_in() or self.is_in_team():
@@ -1121,6 +1196,10 @@ class BaseNTETask(
                     self.sleep(3)
                 self.operate_click(0.499, 0.865, after_sleep=3)
                 return False
+        return None
+
+    def check_login(self):
+        return self.wait_login() is False
 
     def back_to_login(self):
         self.ensure_main(in_world=False)
@@ -1138,16 +1217,12 @@ class BaseNTETask(
                 return True
 
     def find_treasure(self):
-        # now = time.time()
-        result = self.find_one(
+        return self.find_one(
             Labels.treasure,
             box=self.pos.screen.main_viewport.to_box(),
             threshold=0.7,
             use_gray_scale=True,
         )
-        # if result:
-        #     self.log_info(f"find_treasure conf {result.confidence}, cost {time.time() - now}s")
-        return result
 
     def walk_to_treasure(self):
         if self.walk_to_box(
@@ -1158,30 +1233,7 @@ class BaseNTETask(
     def rotate_and_find_treasure(self):
         return self.rotate_and_find(self.find_treasure, self.find_interac)
 
-    def rotate_and_find(self, find, interrupt):
-        def sleep(sec):
-            deadline = time.time() + sec
-            while time.time() < deadline:
-                if interrupt():
-                    return True
-                self.sleep(0.1)
-
-        if result := find():
-            return result
-        if interrupt():
-            return
-
-        for _ in range(4):
-            self.send_key("a")
-            if sleep(0.3):
-                return
-            self.middle_click()
-            if sleep(1):
-                return
-            if result := find():
-                return result
-
-    def send_interac(self, handle_claim=True):
+    def send_interac(self, handle_claim=False):
         if self.find_interac():
             self.send_key("f", after_sleep=0.8)
             if not handle_claim:
@@ -1333,17 +1385,31 @@ class BaseNTETask(
     def is_chinese(self) -> bool:
         """判断当前应用语言是否为中文"""
 
-        return "zh" in self.get_app_locale()
+        return "zh" in (self.get_app_locale() or "")
 
-    def open_f1_domain_page(self):
-        self.openF1panel()
+    def open_f1_domain(self):
+        def action():
+            self.openF1panel()
+            feature = self.get_feature_by_name(Labels.f1_domain).mat
+            timer = self.clock.timer(timeout=5)
+            invert = False
+            while not timer.expired():
+                template = iu.binarize_bgr_by_brightness(feature, threshold=20, invert=invert)
+                if entry := self.find_one(
+                    Labels.f1_domain, template=template, box=self.pos.panels.f1.entry_area.to_box()
+                ):
+                    break
+                invert = not invert
+            else:
+                return False
 
-        box = self.box_of_screen(0.785, 0.022, 0.814, 0.076, name="stamina_icon")
-        self.wait_until(
-            lambda: self.find_one(Labels.stamina_icon, box=box),
-            post_action=lambda: self.operate_click(*self.pos.panels.f1.domain.entry, interval=1),
-            settle_time=0.5,
-            time_out=10,
+            self.operate_click(entry)
+            return self.wait_panel(
+                Labels.stamina_icon, horizontal_variance=0.1, vertical_variance=0.025
+            )
+
+        return self.retry_on_action(
+            action=action, reset_action=self.ensure_main, raise_if_failed=True
         )
 
     def _get_health_box(self, frame):
@@ -1437,8 +1503,8 @@ class BaseNTETask(
         )
 
     def exit_anomaly(self):
-        deadline = time.time() + 30
-        while time.time() < deadline:
+        timer = self.clock.timer(timeout=30)
+        while not timer.expired():
             if self.is_in_team() and not self.find_exit():
                 if self.wait_until(
                     lambda: self.is_in_team() and not self.find_exit(),
@@ -1464,9 +1530,17 @@ def interac_mask(image):
 
 
 def confirm_mask(image):
+    import cv2
+    import numpy as np
+
     mask = iu.create_color_mask(image, text_black_color, to_bgr=False)
     dilated_mask = iu.morphology_mask(mask, kernel_size=5, to_bgr=False)
-    return dilated_mask
+    pts = cv2.findNonZero(mask)
+    if pts is None:
+        return dilated_mask
+    hull = cv2.convexHull(pts)
+    inner = cv2.fillConvexPoly(np.zeros_like(mask), hull, 255)
+    return cv2.bitwise_and(dilated_mask, inner)
 
 
 def exit_mask(image):
