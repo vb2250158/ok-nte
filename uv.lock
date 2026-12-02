@@ -8,9 +8,6 @@ supported-markers = [
     "sys_platform == 'win32'",
 ]
 
-[manifest]
-excludes = [{ package = { name = "ok-script" }, dependencies = ["mcp"] }]
-
 [[package]]
 name = "altgraph"
 version = "0.17.5"
@@ -504,6 +501,7 @@ name = "ok-script"
 version = "3.0.17+vb2250158.0609fd9"
 source = { git = "https://github.com/vb2250158/ok-script.git?rev=0609fd9d6f4e07beb052988007ba193664facc73#0609fd9d6f4e07beb052988007ba193664facc73" }
 dependencies = [
+    { name = "mcp" },
     { name = "mouse" },
     { name = "psutil" },
     { name = "pyappify", extra = ["standalone"] },

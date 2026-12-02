@@ -49,9 +49,5 @@ environments = [
     "sys_platform == 'win32'"
 ]
 
-exclude-dependencies = [
-    { package = { name = "ok-script" }, dependencies = ["mcp"] },
-]
-
 [tool.uv.extra-build-variables]
 ok-script = { OK_SCRIPT_BUILD_VERSION = "3.0.17+vb2250158.0609fd9" }
