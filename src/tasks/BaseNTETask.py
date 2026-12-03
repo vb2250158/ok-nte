@@ -90,6 +90,7 @@ class BaseNTETask(
         self._last_interval_action_time: dict[Any, clock.TimePoint] = {}
         self._login_wait_started = None
         self._login_click_count = 0
+        self._login_reward_dismissed = False
         self._action_interval_lock = threading.Lock()
         self.scene_flow.interrupt(self.check_monthly_card, self.handle_monthly_card)
 
@@ -1174,6 +1175,7 @@ class BaseNTETask(
         if self.scene.logged_in() or self.is_in_team():
             self._login_wait_started = None
             self._login_click_count = 0
+            self._login_reward_dismissed = False
             return True
         if self._login_wait_started is not None and (
             self._login_click_count >= self.LOGIN_CLICK_LIMIT
@@ -1185,6 +1187,14 @@ class BaseNTETask(
             self.log_error(message)
             raise WaitFailedException(message)
         if not self.scene.logged_in():
+            # The separate items-received popup can outlive the monthly-card
+            # screen and hide both the HUD and the actual login control.
+            if self.find_one(Labels.reward_popup, threshold=0.93):
+                if not self._login_reward_dismissed and self.is_foreground():
+                    self._login_reward_dismissed = True
+                    self.operate_click(0.50, 0.89, after_sleep=2)
+                    return False
+                return None
             self.handle_monthly_card(log=False)
             if self.find_one(Labels.login_setting):
                 if self._login_wait_started is None:
