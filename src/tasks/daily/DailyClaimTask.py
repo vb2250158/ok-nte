@@ -132,19 +132,14 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
             self.log_error("活跃度任务积分领取未完成")
             return False
 
-        target = self.get_activity_reward_box()
-        if not target:
-            if self.find_one(Labels.f1_activity_claimed, box=Labels.box_f1_activity_reward):
-                self.log_info("活跃度奖励已领取")
-                return True
-            self.log_error("无法找到活跃度奖励领取框")
-            return False
         def claim_ready_reward():
+            if not self.find_one(Labels.f1_activity_panel):
+                return False
             current = self.get_activity_reward_box()
-            if not current:
-                return True
-            self.operate_click(current, interval=1)
-            return False
+            if current:
+                self.operate_click(current, interval=1)
+                return False
+            return bool(self.find_one(Labels.f1_activity_claimed, box=Labels.box_f1_activity_reward))
 
         if not self.wait_until(claim_ready_reward, time_out=20):
             self.log_error("活跃度奖励领取未完成")
