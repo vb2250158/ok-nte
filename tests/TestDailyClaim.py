@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
+from src.Labels import Labels
 from src.tasks.daily.DailyClaimTask import DailyClaimTask
 
 
@@ -56,9 +57,17 @@ class TestDailyClaim(unittest.TestCase):
         self.assertFalse(task.claim_activity_rewards())
 
     def test_unavailable_reward_bar_preserves_failure(self):
-        task = self.task([None], [None])
+        task = self.task([None, None], [None])
         self.assertFalse(task.claim_activity_rewards())
+        task.find_one.assert_called_with(Labels.f1_activity_claimed, box=Labels.box_f1_activity_reward)
         task.operate_click.assert_not_called()
+
+    def test_already_claimed_activity_uses_marker_without_clicking(self):
+        task = self.task([None, object()], [None])
+        self.assertTrue(task.claim_activity_rewards())
+        task.find_one.assert_called_with(Labels.f1_activity_claimed, box=Labels.box_f1_activity_reward)
+        task.operate_click.assert_not_called()
+        task.log_error.assert_not_called()
 
     def test_cancel_propagates_without_claiming_another_target(self):
         task = self.task([object(), object()], [])
