@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock
 
 from src.Labels import Labels
-from src.tasks.daily.DailyClaimTask import DailyClaimTask
+from src.tasks.daily.DailyClaimTask import ACTIVITY_REWARD_TIERS, DailyClaimTask
 
 
 class TestDailyClaim(unittest.TestCase):
@@ -16,7 +16,6 @@ class TestDailyClaim(unittest.TestCase):
         task.box_of_screen = Mock(return_value=object())
         detections = {
             Labels.f1_activity_mission: iter(missions),
-            Labels.f1_activity_claimed: iter(claimed),
         }
         if panels is not None:
             detections[Labels.f1_activity_panel] = iter(panels)
@@ -27,6 +26,8 @@ class TestDailyClaim(unittest.TestCase):
             return next(detections[label], None)
 
         task.find_one = Mock(side_effect=find_one)
+        claim_frames = iter(claimed)
+        task.claimed_activity_reward_tiers = Mock(side_effect=lambda: next(claim_frames, ()))
         reward_frames = iter(rewards)
         task.get_activity_reward_box = Mock(side_effect=lambda: next(reward_frames, None))
         task.operate_click = Mock()
@@ -44,7 +45,7 @@ class TestDailyClaim(unittest.TestCase):
     def test_multiple_completed_missions_and_changing_reward_targets(self):
         first, second, reward60, reward80, reward100 = [object() for _ in range(5)]
         task = self.task(
-            [first, second, None], [reward100, reward80, reward60, None], claimed=[True]
+            [first, second, None], [reward100, reward80, reward60, None], claimed=[ACTIVITY_REWARD_TIERS]
         )
         self.assertTrue(task.claim_activity_rewards())
         self.assertEqual(
@@ -71,7 +72,7 @@ class TestDailyClaim(unittest.TestCase):
 
     def test_waits_for_reward_bar_then_requires_a_claimed_marker(self):
         reward = object()
-        task = self.task([None], [None, reward, None, None], claimed=[None, None, True])
+        task = self.task([None], [None, reward, None, None], claimed=[(), (), ACTIVITY_REWARD_TIERS])
         self.assertTrue(task.claim_activity_rewards())
         task.operate_click.assert_called_once_with(reward, interval=1)
 
@@ -90,15 +91,20 @@ class TestDailyClaim(unittest.TestCase):
     def test_unavailable_reward_bar_preserves_failure(self):
         task = self.task([None], [None])
         self.assertFalse(task.claim_activity_rewards())
-        task.find_one.assert_called_with(Labels.f1_activity_claimed, box=Labels.box_f1_activity_reward)
+        task.claimed_activity_reward_tiers.assert_called()
         task.operate_click.assert_not_called()
 
     def test_already_claimed_activity_uses_marker_without_clicking(self):
-        task = self.task([None], [None], claimed=[True])
+        task = self.task([None], [None], claimed=[ACTIVITY_REWARD_TIERS])
         self.assertTrue(task.claim_activity_rewards())
-        task.find_one.assert_called_with(Labels.f1_activity_claimed, box=Labels.box_f1_activity_reward)
+        task.claimed_activity_reward_tiers.assert_called()
         task.operate_click.assert_not_called()
         task.log_error.assert_not_called()
+
+    def test_only_20_claimed_does_not_complete_daily_reward(self):
+        task = self.task([None], [None], claimed=[(20,)] * 6)
+        self.assertFalse(task.claim_activity_rewards())
+        task.operate_click.assert_not_called()
 
     def test_cancel_propagates_without_claiming_another_target(self):
         task = self.task([object(), object()], [])

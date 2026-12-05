@@ -1,4 +1,5 @@
 from ok import (
+    Box,
     CannotFindException,
     TaskDisabledException,
     WaitFailedException,
@@ -12,6 +13,10 @@ from src.tasks.daily.RewardStatusInspection import (
     RewardStatusInspectionMixin, SETTING, observe_reward_status,
 )
 from src.utils import image_utils as iu
+
+
+ACTIVITY_REWARD_TIERS = (20, 40, 60, 80, 100)
+ACTIVITY_REWARD_CENTERS = (0.356, 0.482, 0.607, 0.733, 0.858)
 
 
 class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
@@ -139,13 +144,22 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
             if current:
                 self.operate_click(current, interval=1)
                 return False
-            return bool(self.find_one(Labels.f1_activity_claimed, box=Labels.box_f1_activity_reward))
+            return self.claimed_activity_reward_tiers() == ACTIVITY_REWARD_TIERS
 
         if not self.wait_until(claim_ready_reward, time_out=20):
-            self.log_error("活跃度奖励领取未完成")
+            self.log_error("五档活跃度奖励尚未全部领取")
             return False
         self.sleep(1)
         return True
+
+    def claimed_activity_reward_tiers(self) -> tuple[int, ...]:
+        frame = self.frame
+        height, width = frame.shape[:2]
+        bar = Box(round(width * .31), round(height * .18), round(width * .58), round(height * .088))
+        marks = self.find_feature(Labels.f1_activity_claimed, frame=frame, box=bar)
+        centers = [(mark.x + mark.width / 2) / width for mark in marks]
+        return tuple(tier for tier, expected in zip(ACTIVITY_REWARD_TIERS, ACTIVITY_REWARD_CENTERS)
+                     if any(abs(center - expected) <= .02 for center in centers))
 
     def get_activity_reward_box(self):
         box = self.get_box_by_name(Labels.box_f1_activity_reward)
