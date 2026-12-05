@@ -460,7 +460,7 @@ requires-dist = [
     { name = "comtypes", specifier = ">=1.5.0" },
     { name = "librosa", specifier = ">=1.0.1" },
     { name = "mido", specifier = ">=1.3.3" },
-    { name = "ok-script", extras = ["ocr", "qt"], git = "https://github.com/vb2250158/ok-script.git?rev=0609fd9d6f4e07beb052988007ba193664facc73" },
+    { name = "ok-script", extras = ["ocr", "qt"], git = "https://github.com/vb2250158/ok-script.git?rev=6b83d6c37f21f31bb4e97fb58c9a0dd2a6676816" },
     { name = "onnxocr-ppocrv6", specifier = "==0.0.1" },
     { name = "opencc", specifier = ">=1.4.2" },
     { name = "opencv-python", specifier = ">=5.0.0.93" },
@@ -498,8 +498,8 @@ wheels = [
 
 [[package]]
 name = "ok-script"
-version = "3.0.17+vb2250158.0609fd9"
-source = { git = "https://github.com/vb2250158/ok-script.git?rev=0609fd9d6f4e07beb052988007ba193664facc73#0609fd9d6f4e07beb052988007ba193664facc73" }
+version = "3.0.18+vb2250158.6b83d6c"
+source = { git = "https://github.com/vb2250158/ok-script.git?rev=6b83d6c37f21f31bb4e97fb58c9a0dd2a6676816#6b83d6c37f21f31bb4e97fb58c9a0dd2a6676816" }
 dependencies = [
     { name = "mcp" },
     { name = "mouse" },
