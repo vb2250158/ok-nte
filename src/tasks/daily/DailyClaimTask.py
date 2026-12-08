@@ -123,6 +123,12 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
             return False
         if not self.open_activity_panel():
             return False
+        # 上游 1.5.18：领取前先把活跃列表滚到任务区，否则任务按钮可能在框外。
+        self.operate(
+            lambda: self.scroll(0.2379, 0.7285, 200),
+            block=True,
+        )
+        self.sleep(1)
         mission_buttons = self.box_of_screen(0.14, 0.72, 0.92, 0.82, name="activity claims")
 
         def claim_ready_mission():

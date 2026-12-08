@@ -31,6 +31,7 @@ class TestDailyClaim(unittest.TestCase):
         reward_frames = iter(rewards)
         task.get_activity_reward_box = Mock(side_effect=lambda: next(reward_frames, None))
         task.operate_click = Mock()
+        task.operate = Mock()
         task.sleep = Mock()
 
         def wait_until(condition, time_out):
