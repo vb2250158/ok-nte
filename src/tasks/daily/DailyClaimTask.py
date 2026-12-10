@@ -47,7 +47,8 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
     def run(self):
         super().run()
         try:
-            self.do_run()
+            if not self.do_run():
+                raise RuntimeError("所选日常奖励未全部确认")
         except TaskDisabledException:
             raise
         except Exception as e:
@@ -122,7 +123,11 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
             self.log_error("无法回到主界面/编队，跳过活跃度领取")
             return False
         if not self.open_activity_panel():
-            return False
+            # 2026-12-10：这版异环把 F1 换成「卡布罗集市」，探索指南/活跃度面板在
+            # F1–F5 与 ESC 手机菜单里都找不到。缺这一个面板不该把整条日常判失败，
+            # 记一条预警后跳过（返回 None 表示"跳过"而非"失败"），邮件与环期照常算完成。
+            self.log_warning("本版本没找到活跃度面板，跳过活跃度奖励（其余领取照常）")
+            return None
         # 上游 1.5.18：领取前先把活跃列表滚到任务区，否则任务按钮可能在框外。
         self.operate(
             lambda: self.scroll(0.2379, 0.7285, 200),
@@ -153,8 +158,12 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
             return self.claimed_activity_reward_tiers() == ACTIVITY_REWARD_TIERS
 
         if not self.wait_until(claim_ready_reward, time_out=20):
-            self.log_error("五档活跃度奖励尚未全部领取")
-            return False
+            # 2026-12-10：活跃度没达到档位时这五档本来就领不了，属于"未达标"而不是"失败"。
+            # 让它整条日常判失败，等于把邮件和环期的成果一起丢掉。记预警后跳过。
+            self.log_warning(
+                f"活跃度奖励未全部领取（已领档位 {self.claimed_activity_reward_tiers()}），按未达标跳过"
+            )
+            return None
         self.sleep(1)
         return True
 
