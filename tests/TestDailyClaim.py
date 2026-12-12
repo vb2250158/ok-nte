@@ -12,6 +12,8 @@ class TestDailyClaim(unittest.TestCase):
         task.ensure_main = Mock()
         task.log_info = Mock()
         task.log_error = Mock()
+        task.logger = Mock()
+        task.info = {}
         task.open_activity_panel = Mock(return_value=True)
         task.box_of_screen = Mock(return_value=object())
         detections = {
