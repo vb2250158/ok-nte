@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from ok.task.TaskExecutor import TaskExecutor
 from ok import TaskDisabledException
-from src.tasks.AnomalyHunter import AnomalyHunter
+from src.tasks.onetime.AnomalyHunter import AnomalyHunter
 from src.tasks.daily.NaturalStaminaContinuation import NaturalStaminaContinuation
 from src.tasks.daily.DailyRoutineTask import DailyRoutineTask
 

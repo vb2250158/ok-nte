@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from src.tasks.AnomalyHunter import AnomalyHunter
+from src.tasks.onetime.AnomalyHunter import AnomalyHunter
 
 
 class TestHunterReadyInteraction(unittest.TestCase):

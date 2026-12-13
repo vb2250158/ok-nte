@@ -2,7 +2,7 @@ from types import MethodType
 import unittest
 from unittest.mock import Mock
 from tests import TestAnomalyHunterResult as native_fixture
-from src.tasks.AnomalyHunter import AnomalyHunter
+from src.tasks.onetime.AnomalyHunter import AnomalyHunter
 from src.tasks.BaseStaminaTask import DailyActivity
 from src.tasks.daily.NaturalStaminaContinuation import NaturalStaminaContinuation
 from ok import TaskDisabledException

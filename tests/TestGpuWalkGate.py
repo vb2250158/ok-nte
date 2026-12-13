@@ -11,7 +11,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from ok import TaskDisabledException
-from src.tasks.AnomalyHunter import AnomalyHunter
+from src.tasks.onetime.AnomalyHunter import AnomalyHunter
 from src.tasks.BaseNTETask import BaseNTETask
 from src.utils import image_utils as iu
 from src.vision.openvino_detector import YOLO26OpenVINOAsyncDetector

@@ -10,7 +10,7 @@ import re
 from hashlib import sha256
 from ok import TaskDisabledException
 
-from src.tasks.AnomalyHunter import AnomalyHunter
+from src.tasks.onetime.AnomalyHunter import AnomalyHunter
 from src.utils.game_templates import WORLDBOSS_ITEM
 
 

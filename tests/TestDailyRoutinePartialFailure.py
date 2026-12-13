@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 from ok import TaskDisabledException
 from src.tasks.daily.DailyRoutineTask import DailyRoutineTask
-from src.tasks.AnomalyHunter import AnomalyHunter
+from src.tasks.onetime.AnomalyHunter import AnomalyHunter
 
 
 class TestDailyRoutinePartialFailure(unittest.TestCase):
