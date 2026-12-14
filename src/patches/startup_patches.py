@@ -23,7 +23,9 @@ def _disable_opencv_opencl() -> None:
         pass
 
 
-def install_startup_patches(config):
+def install_startup_patches():
+    from src.config import config
+
     _disable_opencv_opencl()
     from src.patches.featureset_stall_patch import install_featureset_stall_patch
 

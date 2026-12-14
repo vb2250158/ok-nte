@@ -1,14 +1,14 @@
+import re
+import unicodedata
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import islice
 
 from ok import TaskDisabledException
 from ok.util.config import Config
 
-from src.tasks.onetime.AnomalyHunter import AnomalyHunter
-from src.tasks.onetime.AnomalyPilgrimage import AnomalyPilgrimage
-from src.tasks.onetime.AnomalyTask import AnomalyTask
 from src.tasks.BaseNTETask import BaseNTETask
 from src.tasks.daily.CinemaDateTask import CinemaDateTask
 from src.tasks.daily.CoffeeTask import CoffeeTask
@@ -20,8 +20,11 @@ from src.tasks.daily.FurnitureTask import FurnitureTask
 from src.tasks.daily.GiftTask import GiftTask
 from src.tasks.daily.StoreTask import StoreTask
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
+from src.tasks.onetime.AnomalyHunter import AnomalyHunter
+from src.tasks.onetime.AnomalyPilgrimage import AnomalyPilgrimage
+from src.tasks.onetime.AnomalyTask import AnomalyTask
 
-__all__ = ["DailyRoutineEntry", "DailyRoutineTask", "selection_is_complete"]
+__all__ = ["DailyRoutineEntry", "DailyRoutineTask", "format_failed_item", "selection_is_complete"]
 
 
 @dataclass(frozen=True)
@@ -39,9 +42,7 @@ DAILY_ROUTINE_ENTRIES = (
     DailyRoutineEntry("anomaly_pilgrimage", AnomalyPilgrimage, daily_config=True),
     DailyRoutineEntry("natural_stamina_continuation", NaturalStaminaContinuation),
     DailyRoutineEntry("daily_anomaly", AnomalyTask, True, "daily_anomaly", daily_config=True),
-    DailyRoutineEntry(
-        _ANOMALY_HUNTER_ID, AnomalyHunter, False, "daily_anomaly", daily_config=True
-    ),
+    DailyRoutineEntry(_ANOMALY_HUNTER_ID, AnomalyHunter, False, "daily_anomaly", daily_config=True),
     DailyRoutineEntry("coffee", CoffeeTask),
     DailyRoutineEntry("daily_claim", DailyClaimTask, True),
     DailyRoutineEntry("cinema_date", CinemaDateTask),
@@ -81,6 +82,9 @@ Succeeded: {success_count} | Failed: {failed_count} | Skipped: {skipped_count}
 ⏭️ Skipped
 {skipped}"""
 
+FAILED_REASON_MAX_WIDTH = 34
+FAILED_REASON_MAX_LINES = 6
+
 REPORT_STATES_ZH = {
     "completed": "✅ 执行完成",
     "completed_with_failures": "⚠️ 执行结束, 存在失败",
@@ -92,6 +96,59 @@ REPORT_STATES_EN = {
     "completed_with_failures": "⚠️ Finished with failures",
     "interrupted": "❌ Interrupted",
 }
+
+
+def _char_display_width(char: str) -> int:
+    if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def _display_width(text: str) -> int:
+    return sum(_char_display_width(ch) for ch in text)
+
+
+def _wrap_reason(text: str, max_width: int):
+    # Keep ASCII words together, splitting only words longer than a full line.
+    tokens = re.compile(rf"[!-~]{{1,{max_width}}}|.")
+    for paragraph in text.splitlines():
+        line = ""
+        width = 0
+        for match in tokens.finditer(" ".join(paragraph.split())):
+            token = match.group()
+            size = _display_width(token)
+            if line and width + size > max_width:
+                yield line.rstrip()
+                line = ""
+                width = 0
+            if line or token != " ":
+                line += token
+                width += size
+        if line:
+            yield line.rstrip()
+
+
+def format_failed_item(
+    name: str,
+    reason: str | None = None,
+    *,
+    max_width: int = FAILED_REASON_MAX_WIDTH,
+    max_lines: int = FAILED_REASON_MAX_LINES,
+) -> str:
+    title = f"• {name}"
+    if not reason or max_width <= 0 or max_lines <= 0:
+        return title
+
+    wrapped = _wrap_reason(reason, max_width)
+    lines = list(islice(wrapped, max_lines))
+    if not lines:
+        return title
+    if next(wrapped, None) is not None:
+        last = lines[-1]
+        while last and _display_width(last) + 3 > max_width:
+            last = last[:-1]
+        lines[-1] = last.rstrip() + "..."[:max_width]
+    return title + "\n  └ " + "\n    ".join(lines)
 
 
 def selection_is_complete(items, entries) -> bool:
@@ -546,17 +603,24 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             self.task_status[task_id] = _RoutineStatus.SUCCESS if result else _RoutineStatus.FAILED
 
     def _print_result(self, interrupted=False):
-        results = {
-            status: [
-                self._task_display_name(task_id)
-                for task_id, item_status in self.task_status.items()
-                if item_status == status
-            ]
-            for status in ("success", "failed", "skipped")
-        }
-        self.info_set("success", f"{results['success']}")
-        self.info_set("failed", f"{results['failed']}")
-        self.info_set("skipped", f"{results['skipped']}")
+        results = {"success": [], "failed": [], "skipped": []}
+        items = {status: [] for status in results}
+        for task_id, status in self.task_status.items():
+            if status not in results:
+                continue
+            task = self.task_for_id(task_id)
+            name = task.name if task is not None else task_id
+            if task is not None and getattr(self, "_app", None) is not None:
+                name = self.tr(name)
+            results[status].append(name)
+            if status == _RoutineStatus.FAILED and task is not None:
+                reason = task.info.get(self.INFO_DAILY_FAILURE_REASON)
+                items[status].append(format_failed_item(name, reason))
+            else:
+                items[status].append(f"• {name}")
+
+        for status, names in results.items():
+            self.info_set(status, str(names))
         chinese = self.is_chinese()
         template = DAILY_RESULT_TEMPLATE_ZH if chinese else DAILY_RESULT_TEMPLATE_EN
         if interrupted:
@@ -566,10 +630,8 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         else:
             status = "completed"
         state_texts = REPORT_STATES_ZH if chinese else REPORT_STATES_EN
-        sections = {
-            status: "\n".join(f"• {name}" for name in names) or ("无" if chinese else "None")
-            for status, names in results.items()
-        }
+        empty_text = "无" if chinese else "None"
+        sections = {key: "\n".join(lines) or empty_text for key, lines in items.items()}
         report = template.format(
             state=state_texts[status],
             success_count=len(results["success"]),
@@ -591,6 +653,7 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         if task is None:
             return task_id
         return self.tr(task.name) if getattr(self, "_app", None) is not None else task.name
+
 
     @contextmanager
     def _active_task_context(self, task_id, task, task_config=None):
