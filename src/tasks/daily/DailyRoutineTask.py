@@ -608,7 +608,11 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         for task_id, status in self.task_status.items():
             if status not in results:
                 continue
-            task = self.task_for_id(task_id)
+            # 私有补丁：重复注册的任务在展示层按 id 兜底，不能让报告阶段抛异常盖掉真正的失败原因。
+            try:
+                task = self.task_for_id(task_id)
+            except DailyTaskRegistryAmbiguousError:
+                task = None
             name = task.name if task is not None else task_id
             if task is not None and getattr(self, "_app", None) is not None:
                 name = self.tr(name)

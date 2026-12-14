@@ -18,6 +18,7 @@ class TestDailyRoutinePartialFailure(unittest.TestCase):
             child.running = False
             child.info_clear = Mock()
             child.info_set = Mock()
+            child.info = {}
             child.do_run = Mock(return_value=True)
             child.sleep_check_interval = 0.1
             child.config = {}
