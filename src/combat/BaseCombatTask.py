@@ -960,6 +960,7 @@ class BaseCombatTask(CharElementUIMixin, CombatCheck):
         post_action=None,
         settle_time=-1,
         raise_if_not_found=False,
+        **kwargs,
     ):
         return super().wait_until(
             condition,
@@ -968,6 +969,7 @@ class BaseCombatTask(CharElementUIMixin, CombatCheck):
             post_action=post_action,
             settle_time=settle_time,
             raise_if_not_found=raise_if_not_found,
+            **kwargs,
         )
 
     @contextmanager
