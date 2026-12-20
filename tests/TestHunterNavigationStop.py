@@ -24,6 +24,7 @@ class TestHunterNavigationStop(unittest.TestCase):
             setattr(task, name, Mock())
         task.resolve_stamina_target = Mock(return_value=200)
         task.get_stamina = Mock(return_value=240)
+        task.check_mini_map_arrow = Mock(return_value=[])
         task.rotate_and_find_treasure = Mock(return_value=True)
         task.find_interac = Mock(side_effect=lambda: task.start_hunter_attempt.call_count < failed_ordinal)
         task.walk_to_box = Mock(return_value=False)
@@ -38,6 +39,21 @@ class TestHunterNavigationStop(unittest.TestCase):
 
         task.wait_until = wait_until
         return task
+
+    def test_missing_treasure_restores_heading_before_combat_approach(self):
+        task = self.hunter()
+        task.check_mini_map_arrow.side_effect = [[{"angle": 10}], [{"angle": 100}], [{"angle": 10}]]
+        task.rotate_and_find_treasure.return_value = False
+        task.send_key = Mock()
+        task.middle_click = Mock()
+        task.next_frame = Mock()
+        task.walk_until_combat = Mock(return_value=False)
+
+        self.assertFalse(task.do_combat_and_claim())
+        task.send_key.assert_called_once_with("d")
+        task.middle_click.assert_called_once()
+        task.walk_until_combat.assert_called_once()
+        task.operate_click.assert_not_called()
 
     def test_first_navigation_failure_stops_without_exit_teleport_or_claim(self):
         task = self.hunter()
