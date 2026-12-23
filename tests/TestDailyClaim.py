@@ -12,6 +12,8 @@ class TestDailyClaim(unittest.TestCase):
         task.ensure_main = Mock()
         task.log_info = Mock()
         task.log_error = Mock()
+        task.log_warning = Mock()
+        task.ocr_daily_activity = Mock()
         task.logger = Mock()
         task.info = {}
         task.open_activity_panel = Mock(return_value=True)
@@ -116,6 +118,44 @@ class TestDailyClaim(unittest.TestCase):
             task.claim_activity_rewards()
         self.assertEqual(task.operate_click.call_count, 1)
         task.get_activity_reward_box.assert_not_called()
+
+    def test_unavailable_or_unconfirmed_activity_keeps_other_claims(self):
+        for result in (None, False):
+            with self.subTest(result=result):
+                task = self.task([], [])
+                task.config = {}
+                task.claim_mail = Mock(return_value=True)
+                task.claim_activity_rewards = Mock(return_value=result)
+                task.claim_battle_pass_rewards = Mock(return_value=True)
+                self.assertIs(task.do_run(), False)
+                task.claim_mail.assert_called_once_with()
+                task.claim_activity_rewards.assert_called_once_with()
+                task.claim_battle_pass_rewards.assert_called_once_with()
+
+    def test_no_selected_reward_is_not_a_receipt(self):
+        task = self.task([], [])
+        task.config = {
+            task.CONF_CLAIM_MAIL: False,
+            task.CONF_CLAIM_ACTIVITY: False,
+            task.CONF_CLAIM_BATTLE_PASS: False,
+        }
+        self.assertIs(task.do_run(), False)
+        task.ensure_main.assert_not_called()
+
+    def test_activity_timeout_with_incomplete_tiers_is_explicitly_unconfirmed(self):
+        task = self.task([None], [], claimed=[(20, 40, 60, 80)] * 6)
+        self.assertIs(task.claim_activity_rewards(), False)
+        task.operate_click.assert_not_called()
+
+    def test_unavailable_panel_does_not_mark_the_batch_complete(self):
+        task = self.task([], [])
+        task.config = {}
+        task.claim_mail = Mock(return_value=True)
+        task.open_activity_panel.return_value = False
+        task.claim_battle_pass_rewards = Mock(return_value=True)
+        self.assertIs(task.do_run(), False)
+        task.claim_battle_pass_rewards.assert_called_once_with()
+        task.operate_click.assert_not_called()
 
 
 if __name__ == "__main__":

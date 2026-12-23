@@ -1,3 +1,4 @@
+from threading import Lock
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -36,7 +37,12 @@ class TestDailyRoutinePartialFailure(unittest.TestCase):
         routine.scene = Mock()
         routine.config = {}
         routine.task_status = {}
+        routine._record_lock = Lock()
+        routine._record = type("RoutineRecord", (dict,), {"save_file": Mock()})()
+        routine._game_day = Mock(return_value="2026-12-19")
         routine.single_task_request = None
+        routine._plugin_configs_checked = False
+        routine.routine_task_configs = Mock()
         routine.sleep_check_interval = 1
         routine._active_routine_task = None
         routine.daily_task_config = Mock(return_value={})

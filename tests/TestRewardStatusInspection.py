@@ -15,7 +15,7 @@ class TestRewardStatusInspection(unittest.TestCase):
         task = object.__new__(DailyClaimTask)
         task.config = {SETTING: True}
         for name in ("ensure_main", "openESCpanel", "open_mail_panel", "openF2panel", "sleep",
-                     "operate_click", "log_info", "log_error"):
+                     "operate_click", "log_info", "log_warning", "log_error"):
             setattr(task, name, Mock())
         task.is_in_team = Mock(return_value=True)
         task.pos = Mock()

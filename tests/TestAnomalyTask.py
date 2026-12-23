@@ -47,6 +47,7 @@ class TestAnomalyTask(unittest.TestCase):
         task.wait_until = Mock(return_value=[SimpleNamespace(y=1)])
         task.click_traval_button = Mock()
         task.wait_in_team = Mock()
+        task.wait_in_team_after_teleport = Mock()
         task.enter_anomaly_from_interac = Mock()
         return task
 
@@ -56,7 +57,7 @@ class TestAnomalyTask(unittest.TestCase):
             "open_f1_domain",
             "wait_until",
             "click_traval_button",
-            "wait_in_team",
+            "wait_in_team_after_teleport",
             "enter_anomaly_from_interac",
         ):
             with self.subTest(stage=stage):

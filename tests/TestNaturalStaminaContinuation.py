@@ -121,7 +121,10 @@ class NativeBudgetLimitTests(unittest.TestCase):
         self.assertTrue(task._hunter_guard_path().exists())
 
     def test_real_routine_schema_preserves_resource_fields(self):
-        routine=object.__new__(DailyRoutineTask)
+        from types import SimpleNamespace
+
+        routine = object.__new__(DailyRoutineTask)
+        routine._executor = SimpleNamespace(onetime_tasks=[])
         candidate=self.continuation(mode='consume')
         schema=routine.daily_task_schema('natural_stamina_continuation',candidate)
         self.assertEqual(schema.default_config[candidate.CONF_STAMINA_TARGET],200)
@@ -143,7 +146,11 @@ class NativeBudgetLimitTests(unittest.TestCase):
             all(isinstance(v,ast.Constant) for v in node.elts) and
             [v.value for v in node.elts]==['src.tasks.daily.NaturalStaminaContinuation','NaturalStaminaContinuation']
             for node in ast.walk(tree)))
-        routine=object.__new__(DailyRoutineTask);routine.routine_task_configs={}
+        from types import SimpleNamespace
+
+        routine = object.__new__(DailyRoutineTask)
+        routine._executor = SimpleNamespace(onetime_tasks=[])
+        routine.routine_task_configs={}
         registered=object.__new__(NaturalStaminaContinuation)
         routine.get_tasks=Mock(return_value=[registered])
         self.assertIsNone(routine.task_for_id('natural_stamina_continuation'))

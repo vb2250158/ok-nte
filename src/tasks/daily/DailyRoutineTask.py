@@ -616,7 +616,7 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             task.config_description = original_description
             task.config_type = original_type
 
-    def run(self):
+    def run(self, *, resume_record: bool = False):
         request, self.single_task_request = self.single_task_request, None
         try:
             if request is not None and request.cancelled:
@@ -637,11 +637,12 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
                     self._run_routine_task(task_id, task, single_request=request)
                 return
             super().run()
-            return self.do_run()
+            return self.do_run(resume_record=True) if resume_record is True else self.do_run()
         finally:
             self.clear_unfinished_statuses()
 
-    def do_run(self) -> bool:
+    def do_run(self, *, resume_record: bool = False) -> bool:
+        """Recheck selected tasks by default. Resume only within the caller's current profile."""
         skip_reasons = {}
         try:
             self.scene.set_logged_in(False)
@@ -667,7 +668,7 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
                     day = self._game_day()
                     results = self._results_for_day(day)
                 previous = results.get(task_id)
-                if previous in (_RoutineStatus.SUCCESS, _RoutineStatus.SKIPPED):
+                if resume_record is True and previous in (_RoutineStatus.SUCCESS, _RoutineStatus.SKIPPED):
                     skip_reasons[task_id] = (
                         "already_done" if previous == _RoutineStatus.SUCCESS else "already_skipped"
                     )

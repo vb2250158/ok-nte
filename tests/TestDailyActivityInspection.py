@@ -61,7 +61,11 @@ class TestDailyActivityInspection(unittest.TestCase):
             task.do_run()
 
     def test_routine_registration_is_opt_in(self):
-        entry = DailyRoutineTask.entries_by_id()["daily_activity"]
+        from types import SimpleNamespace
+
+        routine = object.__new__(DailyRoutineTask)
+        routine._executor = SimpleNamespace(onetime_tasks=[])
+        entry = routine.entries_by_id()["daily_activity"]
         self.assertIs(entry.task_class, DailyActivityTask)
         self.assertFalse(entry.enabled_by_default)
 

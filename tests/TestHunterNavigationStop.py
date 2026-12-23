@@ -68,16 +68,33 @@ class TestHunterNavigationStop(unittest.TestCase):
         self.assertEqual((stop["state"], stop["plannedClaims"], stop["failedOrdinal"]),
                          ("navigation_failed", 4, 1))
         routine = object.__new__(DailyRoutineTask)
+        routine._executor = SimpleNamespace(onetime_tasks=[])
+        routine._plugin_configs_checked = True
         marker = TaskDisabledException("hunter_treasure_navigation_failed_no_retry")
         routine.single_task_request = None
         routine.task_status = {}
-        routine.do_run = Mock(side_effect=marker)
+        # Inject at the task boundary so the real do_run stop handler is exercised.
+        from threading import Lock
+
+        routine.scene = Mock()
+        routine.monthly_card_config = {"Monthly Card Time": 5}
+        routine.screenshot = Mock()
+        routine._record_lock = Lock()
+        routine._record = Mock()
+        routine.queue_batch_status = Mock(return_value=["anomaly_hunter", "daily_claim"])
+        routine.task_for_id = Mock(return_value=SimpleNamespace(enabled=False, running=False))
+        routine._results_for_day = Mock(return_value={})
+        routine.log_info = Mock()
+        routine._run_routine_task = Mock(side_effect=marker)
         routine.disable = Mock()
         with patch.object(DailyRoutineTask.__bases__[0], "run", return_value=None):
             with self.assertRaises(TaskDisabledException) as caught:
                 routine.run()
         self.assertIs(caught.exception, marker)
         routine.disable.assert_called_once()
+        routine._run_routine_task.assert_called_once()
+        self.assertEqual(routine._run_routine_task.call_args.args[0], "anomaly_hunter")
+        routine._record.save_file.assert_not_called()
 
     def test_failed_fourth_does_not_retry_or_count_as_four_claims(self):
         task = self.hunter(failed_ordinal=4)

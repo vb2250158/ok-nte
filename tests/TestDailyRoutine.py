@@ -817,17 +817,45 @@ class TestDailyRoutineExecution(unittest.TestCase):
         self.assertEqual(task.task_status["daily_anomaly"], "skipped")
 
     @patch.object(NTEOneTimeTask, "run")
+    def test_default_rerun_rechecks_prior_success_and_skip(self, _prepare):
+        task, children = self._routine()
+        task._plugin_configs_checked = True
+        task._record.update(
+            date=task._game_day(), results={"daily_anomaly": "skipped", "daily_claim": "success"}
+        )
+        self.assertTrue(task.run())
+        self.assertTrue(task.do_run())
+        self.assertEqual(children["daily_claim"].do_run.call_count, 2)
+        self.assertEqual(children["daily_anomaly"].do_run.call_count, 2)
+        self.assertEqual(set(task.task_status.values()), {"success"})
+
+    @patch.object(NTEOneTimeTask, "run")
+    def test_explicit_resume_does_not_block_later_runs(self, _prepare):
+        task, children = self._routine()
+        task._plugin_configs_checked = True
+        task._record.update(
+            date=task._game_day(), results={"daily_anomaly": "skipped", "daily_claim": "success"}
+        )
+        self.assertTrue(task.run(resume_record=True))
+        children["daily_claim"].do_run.assert_not_called()
+        children["daily_anomaly"].do_run.assert_not_called()
+        self.assertTrue(task.run())
+        children["daily_claim"].do_run.assert_called_once()
+        children["daily_anomaly"].do_run.assert_called_once()
+        self.assertEqual(set(task.task_status.values()), {"success"})
+
+    @patch.object(NTEOneTimeTask, "run")
     def test_restart_retries_only_failure_and_reset_runs_all(self, _prepare):
         with _temporary_config_folder():
             task, children = self._routine()
             task.on_create()
             children["daily_anomaly"].do_run.return_value = False
-            self.assertFalse(task.run())
+            self.assertFalse(task.run(resume_record=True))
             children["daily_claim"].do_run.assert_called_once()
 
             task, children = self._routine()
             task.on_create()
-            self.assertTrue(task.run())
+            self.assertTrue(task.run(resume_record=True))
             children["daily_anomaly"].do_run.assert_called_once()
             children["daily_claim"].do_run.assert_not_called()
             report = next(
@@ -837,11 +865,11 @@ class TestDailyRoutineExecution(unittest.TestCase):
             )
             self.assertIn("Succeeded: 1 | Failed: 0 | Skipped: 1", report)
             self.assertIn("daily_claim (already completed today)", report)
-            self.assertTrue(task.run())
+            self.assertTrue(task.run(resume_record=True))
             self.assertEqual(set(task.task_status.values()), {"skipped"})
             self.assertTrue(task.reset_today())
             task.on_create()
-            self.assertTrue(task.run())
+            self.assertTrue(task.run(resume_record=True))
             self.assertEqual(set(task.task_status.values()), {"success"})
 
     @patch.object(NTEOneTimeTask, "run")
@@ -850,12 +878,12 @@ class TestDailyRoutineExecution(unittest.TestCase):
             task, children = self._routine(activity=DailyActivity(180, 100))
             task.on_create()
             del children["daily_claim"]
-            self.assertTrue(task.run())
+            self.assertTrue(task.run(resume_record=True))
             self.assertEqual(set(task.task_status.values()), {"skipped"})
 
             task, children = self._routine()
             task.on_create()
-            self.assertTrue(task.run())
+            self.assertTrue(task.run(resume_record=True))
             children["daily_anomaly"].do_run.assert_not_called()
             children["daily_claim"].do_run.assert_called_once()
             self.assertEqual(
@@ -866,7 +894,7 @@ class TestDailyRoutineExecution(unittest.TestCase):
             )
             self.assertTrue(task.reset_today())
             task.on_create()
-            self.assertTrue(task.run())
+            self.assertTrue(task.run(resume_record=True))
             self.assertEqual(set(task.task_status.values()), {"success"})
 
     def test_interrupted_report_keeps_prior_skip_reasons(self):
@@ -874,7 +902,7 @@ class TestDailyRoutineExecution(unittest.TestCase):
         task._record.update(date=task._game_day(), results={"daily_anomaly": "skipped"})
         task.ensure_main.side_effect = [None, RuntimeError("lost main screen")]
         with self.assertRaises(RuntimeError):
-            task.do_run()
+            task.do_run(resume_record=True)
         report = task.log_bot_info.call_args.args[0]
         self.assertIn("Interrupted", report)
         self.assertIn("daily_anomaly (already skipped today)", report)
@@ -890,8 +918,8 @@ class TestDailyRoutineExecution(unittest.TestCase):
             local.astimezone.return_value = datetime(2026, 1, 1, 6, tzinfo=UTC)
 
         children["daily_anomaly"].on_daily_end.side_effect = refresh
-        self.assertTrue(task.do_run())
-        self.assertTrue(task.do_run())
+        self.assertTrue(task.do_run(resume_record=True))
+        self.assertTrue(task.do_run(resume_record=True))
         self.assertEqual(task.task_status, {"daily_anomaly": "success", "daily_claim": "skipped"})
 
     def test_each_run_after_reset_reads_fresh_progress_and_keeps_user_target(self):
