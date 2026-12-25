@@ -21,7 +21,7 @@
 - 运行期计时统一使用 `src.utils.clock`; 已有 `self.clock` / `self.task.clock` 时直接复用, 无法稳定取得时直接 import。局部超时使用 `clock.timer(timeout=...)` 和 `expired()`, 高精度显式指定 `precise=True`。
 - 不直接读取 `time.time()`、`time.monotonic()`、`time.perf_counter()` 及其纳秒版本。真实日期使用带时区的 `datetime`; 不持久化运行期单调时间点。涉及计时 API 和兼容性时查阅 [runtime_clock.md](docs/runtime_clock.md)。
 
-日常编排按登记的精确任务类型选取实例。单项重名时标记该项失败，其他有效任务继续。取消、账号身份不明或体力预算异常时停在原轮次。登录弹窗由 YeYuGamer 的 NTE runner 核对。
+日常编排按登记的精确任务类型选取实例。单项重名时标记该项失败，其他有效任务继续。取消、账号身份不明或体力预算异常时停在原轮次。仅通过官方启动器和游戏内界面核实登录状态，外部编排器只负责交接。
 
 ## 验证
 
