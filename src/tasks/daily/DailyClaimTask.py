@@ -131,14 +131,11 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
             block=True,
         )
         self.sleep(1)
-        mission_buttons = self.box_of_screen(0.14, 0.72, 0.92, 0.82, name="activity claims")
-
-        # 上游 1.5.24（#326）新增：领取前刷新当日活动 OCR 数据。
-        # 保留自有按档位领取逻辑，不采纳上游的单点坐标点击。
-        self.ocr_daily_activity()
 
         def claim_ready_mission():
-            target = self.find_one(Labels.f1_activity_mission, box=mission_buttons)
+            if not self.find_one(Labels.f1_activity_panel):
+                return False
+            target = self.find_one(Labels.f1_activity_mission, box=Labels.box_f1_activity_claim)
             if not target:
                 return True
             self.operate_click(target)
@@ -149,8 +146,11 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
             self.log_error("活跃度任务积分领取未完成")
             return False
 
+        self.ocr_daily_activity()
+
         def claim_ready_reward():
-            if not self.find_one(Labels.f1_activity_panel):
+            # A mission can become claimable while the reward bar is refreshing.
+            if not claim_ready_mission():
                 return False
             current = self.get_activity_reward_box()
             if current:
