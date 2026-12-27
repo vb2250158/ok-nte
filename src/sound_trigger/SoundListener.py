@@ -128,6 +128,7 @@ class SoundListener:
             sample_rate=self.used_sr,
             numerator=self._b,
             denominator=self._a,
+            check_stopped=check_stopped,
         )
         if check_stopped is not None:
             check_stopped()
