@@ -251,7 +251,7 @@ class SoundListenerTests(unittest.TestCase):
                     sample_path.touch()
                     with (
                         patch(
-                            "src.sound_trigger.SoundListener.librosa",
+                            "src.sound_trigger.sample_cache.librosa",
                             SimpleNamespace(load=Mock(side_effect=decode)),
                         ) as decoder,
                         patch.object(SoundCombatContext, "_instance", None),
@@ -278,7 +278,7 @@ class SoundListenerTests(unittest.TestCase):
             sample_path = Path(directory) / "dodge.wav"
             sample_path.touch()
             with patch(
-                "src.sound_trigger.SoundListener.librosa",
+                "src.sound_trigger.sample_cache.librosa",
                 SimpleNamespace(load=Mock(side_effect=error)),
             ):
                 with self.assertRaises(RuntimeError) as raised:

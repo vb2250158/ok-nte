@@ -415,7 +415,7 @@ class TestCombatOnceWatchdog(unittest.TestCase):
 
 def _hunter_task(fresh=0.0, in_team=True):
     """Minimal AnomalyHunter-like task using real BaseNTETask/AnomalyHunter code."""
-    from src.tasks.AnomalyHunter import AnomalyHunter
+    from src.tasks.onetime.AnomalyHunter import AnomalyHunter
     from src.utils.log_gate import LogGateMixin
 
     class _Task(LogGateMixin):
