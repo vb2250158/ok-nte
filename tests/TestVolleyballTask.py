@@ -29,19 +29,30 @@ class TestVolleyballTask(unittest.TestCase):
         task.send_key_down = Mock()
         task.sleep = Mock()
         task.next_frame = Mock()
+        task.log_warning = Mock()
 
     def test_all_starting_views_reach_player_view(self):
         task = self.task
-        for initial in range(3):
-            with self.subTest(initial=initial):
+        # 0 = ball, 1 = player, 2 = distant player. Sending a key need not switch views.
+        for initial, lost in ((0, None), (1, None), (2, None), (0, 1), (2, 2)):
+            with self.subTest(initial=initial, lost=lost):
                 task._player_view_selected = False
                 task.send_key.reset_mock()
                 task.move_mouse_relative.reset_mock()
-                task.find_one.side_effect = lambda label: (
-                    (initial + task.send_key.call_count) % 3 != 0
-                )
+                view = initial
+
+                def switch(key, after_sleep):
+                    nonlocal view
+                    if task.send_key.call_count != lost:
+                        view = (view + 1) % 3
+                    return True
+
+                task.send_key.side_effect = switch
+                task.find_one.side_effect = lambda label: task.send_key.called and view != 0
                 self.assertTrue(task.prepare_overhead_view())
-                self.assertEqual(task.send_key.call_count, (1, 3, 2)[initial])
+                self.assertEqual(view, 1)
+                self.assertLessEqual(task.send_key.call_count, 7)
+                task.move_mouse_relative.assert_called_once()
                 self.assertTrue(all(c.args == ("z",) for c in task.send_key.call_args_list))
                 dx, dy = task.move_mouse_relative.call_args.args
                 self.assertEqual(dx, 0)
@@ -59,44 +70,61 @@ class TestVolleyballTask(unittest.TestCase):
             self.assertFalse(task.prepare_overhead_view())
         task.move_mouse_relative.assert_not_called()
 
-    def test_late_ball_view_switches_once_after_missed_inputs(self):
+    def test_final_wait_allows_delayed_icon_without_another_key(self):
         task = self.task
-        task.find_one.side_effect = [True] * 5 + [None, Box(2501, 582, 28, 24)]
+        task.find_one.side_effect = [None] * 7 + [Box(2501, 582, 28, 24)]
+        task.wait_until.side_effect = lambda condition, **kwargs: condition() or condition()
         self.assertTrue(task.prepare_overhead_view())
-        self.assertEqual(task.send_key.call_count, 6)
+        self.assertEqual(task.send_key.call_count, 7)
         task.move_mouse_relative.assert_called_once()
 
-    def test_no_ball_view_stops_after_bounded_retries(self):
-        task = self.task
-        task.find_one.return_value = True
-        self.assertFalse(task.prepare_overhead_view())
-        self.assertEqual(task.send_key.call_count, 5)
-        task.move_mouse_relative.assert_not_called()
-
-    def test_lost_match_stops_before_tilt_or_extra_input(self):
+    def test_camera_stops_when_match_ends_after_first_key(self):
         task = self.task
         task.log_info = Mock()
-        task.find_one.return_value = True
         task.find_exit.side_effect = [True, False]
         self.assertFalse(task.prepare_overhead_view())
         task.send_key.assert_called_once_with("z", after_sleep=0.5)
         task.move_mouse_relative.assert_not_called()
 
-    def test_delayed_icon_does_not_require_another_z(self):
+    def test_no_camera_input_after_match_ends_during_initial_delay(self):
         task = self.task
-        task.find_one.side_effect = [None, None, Box(2501, 582, 28, 24)]
-        task.wait_until.side_effect = lambda condition, **kwargs: condition() or condition()
-        self.assertTrue(task.prepare_overhead_view())
-        self.assertEqual([c.args for c in task.send_key.call_args_list], [("z",)])
-        task.move_mouse_relative.assert_called_once()
+        task.get_task_by_class = Mock()
+        playing = True
+
+        def advance(seconds):
+            nonlocal playing
+            if seconds == 0.5:
+                playing = False
+
+        def refresh():
+            if not playing:
+                task.find_exit.return_value = False
+
+        task.sleep.side_effect = advance
+        task.next_frame.side_effect = refresh
+        task.handle_match_end = Mock(side_effect=TaskDisabledException("end"))
+        task.log_info = Mock()
+        with self.assertRaises(TaskDisabledException):
+            task.auto_play()
+        task.send_key.assert_not_called()
+        task.move_mouse_relative.assert_not_called()
+
+    def test_cancel_propagates_before_first_camera_key(self):
+        task = self.task
+        task.next_frame.side_effect = TaskDisabledException("stop")
+        with self.assertRaises(TaskDisabledException):
+            task.prepare_overhead_view()
+        task.send_key.assert_not_called()
+        task.move_mouse_relative.assert_not_called()
 
     def test_camera_timeout_still_tracks_landing(self):
         task = self.task
         task.get_task_by_class = Mock()
-        task.log_warning = Mock()
         task.wait_until.return_value = None
         task.wait_until.side_effect = None
-        task.find_one.side_effect = [None, Box(1800, 676, 90, 88)]
+        task.find_one.side_effect = lambda label, **kwargs: (
+            Box(1800, 676, 90, 88) if label == Labels.volleyball_land_mark else None
+        )
         task.executor.next_frame.side_effect = TaskDisabledException("stop")
         with self.assertRaises(TaskDisabledException):
             task.auto_play()
@@ -133,7 +161,7 @@ class TestVolleyballTask(unittest.TestCase):
 
         def find(label):
             if label == Labels.volleyball_mouse_icon:
-                return task.send_key.called
+                return (2 + task.send_key.call_count) % 3 != 0
             if label == Labels.volleyball_restart and scene == "restart":
                 return Box(0, 0, 10, 10)
 
@@ -142,7 +170,7 @@ class TestVolleyballTask(unittest.TestCase):
         task.find_one.side_effect = find
         with self.assertRaises(TaskDisabledException):
             task.auto_play()
-        self.assertEqual([c.args for c in task.send_key.call_args_list], [("z",)])
+        self.assertEqual([c.args for c in task.send_key.call_args_list], [("z",), ("z",)])
         self.assertEqual(task.move_mouse_relative.call_count, 2)
         self.assertEqual(tilts_at_round_start, [1, 2])
         task.operate_click.assert_called_once()
