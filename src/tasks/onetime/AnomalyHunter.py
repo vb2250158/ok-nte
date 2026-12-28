@@ -79,7 +79,6 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
     def setup_config(cls, instance: "BaseNTETask", daily=False):
         """初始化异象追猎配置。"""
         if daily:
-            cls.setup_daily_stamina_config(instance, reward_cost=cls.TASK_COST)
             instance.default_config[cls.CONF_DAILY_BUDGET_LIMIT] = False
 
         options = list(WORLDBOSS_ITEM.list_names())
@@ -133,6 +132,24 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
             if exit_anomaly:
                 self.exit_anomaly()
 
+    def resolve_stamina_target(self) -> int | None:
+        # Bounded continuations and existing daily profiles retain their per-hunter ceiling.
+        if self.CONF_STAMINA_TARGET in self.config and (
+            self.daily_stamina_config is None or self.config.get(self.CONF_DAILY_BUDGET_LIMIT) is True
+        ):
+            cap = self.config[self.CONF_STAMINA_TARGET]
+            if type(cap) is not int or cap < 0:
+                raise ValueError("invalid daily stamina budget")
+            if self.daily_stamina_config is not None:
+                cap = min(cap, self.daily_stamina_config[self.CONF_STAMINA_TARGET])
+            return self._remaining_for_target({self.CONF_STAMINA_TARGET: cap})
+        return super().resolve_stamina_target()
+
+    def _plan_on_hunter_tab(self):
+        return self.config.get(self.CONF_DAILY_BUDGET_LIMIT, False) or (
+            self.daily_stamina_config is None and self.CONF_STAMINA_TARGET in self.config
+        )
+
     def do_run(self) -> bool | None:
         self._assert_hunter_guard_clear()
         target = self.normalize_target(self.config.get(self.CONF_HUNTER_TARGET))
@@ -144,33 +161,24 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         if stamina_target == 0:
             return None
 
-        self.open_hunter_page()
-
+        hard_limit = self.config.get(self.CONF_DAILY_BUDGET_LIMIT, False)
+        if type(hard_limit) is not bool:
+            raise ValueError("daily stamina budget mode must be boolean")
+        if self._plan_on_hunter_tab():
+            self.open_hunter_page()
+        else:
+            self.ensure_main(check_exit=True)
+            self.open_f1_domain()
         self.sleep(0.5)
-
-        stamina = self.get_stamina()
-
-        if stamina < self.TASK_COST:
-            self.log_warning("体力不足，退出异象追猎任务", notify=True)
+        try:
+            stamina_units = self.prepare_reward_count(stamina_target, self.TASK_COST, hard_limit=hard_limit)
+        except CannotFindException:
+            if self.daily_stamina_config is not None:
+                raise
+            self.log_warning("无法识别当前体力, 退出异象追猎任务", notify=True)
             return False
-
-        stamina_units = stamina // self.TASK_COST
-        if stamina_target is not None:
-            # The ordinary target is an upstream threshold and historically
-            # rounds up. Explicit budget mode must never exceed that amount.
-            hard_limit = self.config.get(self.CONF_DAILY_BUDGET_LIMIT, False)
-            if type(hard_limit) is not bool:
-                raise ValueError("daily stamina budget mode must be boolean")
-            target_units = (stamina_target // self.TASK_COST if hard_limit
-                            else (stamina_target + self.TASK_COST - 1) // self.TASK_COST)
-            stamina_units = min(stamina_units, target_units)
-            self.info_set("体力消耗目标", stamina_target)
-        reward_count = self.config.get(self.CONF_CLAIM_REWARD_COUNT, 0)
-        if reward_count > 0:
-            stamina_units = min(stamina_units, reward_count)
-
-        if stamina_units <= 0:
-            self.log_warning("没有可执行的异象追猎目标，退出任务", notify=True)
+        if stamina_units == 0:
+            self.log_warning("体力不足, 退出异象追猎任务", notify=True)
             return False
 
         self.info_set("计划次数", stamina_units)
@@ -302,6 +310,8 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
     def start_hunter_attempt(self, target: str, reopen_page=False):
         if reopen_page:
             self.open_hunter_page()
+        elif not self._plan_on_hunter_tab():
+            self._select_hunter_tab()
         self.travel_to_hunter_target(target)
         self.enter_hunter(target)
 
@@ -309,6 +319,9 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         self.ensure_main(check_exit=True)
         self.log_info("打开F1面板并切换至异象追猎页签")
         self.open_f1_domain()
+        self._select_hunter_tab()
+
+    def _select_hunter_tab(self):
         self.operate_click(*self.pos.panels.f1.domain.hunter, after_sleep=1.5)
 
     def normalize_target(self, target: str | None) -> str:
