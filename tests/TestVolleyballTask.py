@@ -49,6 +49,7 @@ class TestVolleyballTask(unittest.TestCase):
 
     def test_camera_requires_match_and_confirmed_icon(self):
         task = self.task
+        task.log_info = Mock()
         task.find_exit.return_value = False
         self.assertFalse(task.prepare_overhead_view())
         task.send_key.assert_not_called()
@@ -56,6 +57,29 @@ class TestVolleyballTask(unittest.TestCase):
         for visible in (True, False):
             task.find_one.return_value = visible
             self.assertFalse(task.prepare_overhead_view())
+        task.move_mouse_relative.assert_not_called()
+
+    def test_late_ball_view_switches_once_after_missed_inputs(self):
+        task = self.task
+        task.find_one.side_effect = [True] * 5 + [None, Box(2501, 582, 28, 24)]
+        self.assertTrue(task.prepare_overhead_view())
+        self.assertEqual(task.send_key.call_count, 6)
+        task.move_mouse_relative.assert_called_once()
+
+    def test_no_ball_view_stops_after_bounded_retries(self):
+        task = self.task
+        task.find_one.return_value = True
+        self.assertFalse(task.prepare_overhead_view())
+        self.assertEqual(task.send_key.call_count, 5)
+        task.move_mouse_relative.assert_not_called()
+
+    def test_lost_match_stops_before_tilt_or_extra_input(self):
+        task = self.task
+        task.log_info = Mock()
+        task.find_one.return_value = True
+        task.find_exit.side_effect = [True, False]
+        self.assertFalse(task.prepare_overhead_view())
+        task.send_key.assert_called_once_with("z", after_sleep=0.5)
         task.move_mouse_relative.assert_not_called()
 
     def test_delayed_icon_does_not_require_another_z(self):

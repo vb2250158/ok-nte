@@ -248,9 +248,10 @@ class VolleyballTask(NTEOneTimeTask, RecordTask):
         for step in range(6):
             self.next_frame()
             if not self.find_exit():
+                self.log_info("select_player_view not found exit")
                 return False
             ball_view = not self.find_one(Labels.volleyball_mouse_icon)
-            if step == 2 and not ball_view:
+            if step == 5 and not ball_view:
                 return False
             self.send_key("z", after_sleep=0.5)
             if ball_view:
