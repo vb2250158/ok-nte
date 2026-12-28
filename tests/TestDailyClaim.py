@@ -79,7 +79,28 @@ class TestDailyClaim(unittest.TestCase):
         reward = object()
         task = self.task([None], [None, reward, None, None], claimed=[(), (), ACTIVITY_REWARD_TIERS])
         self.assertTrue(task.claim_activity_rewards())
-        task.operate_click.assert_called_once_with(reward, interval=1)
+        task.operate_click.assert_called_once_with(reward, interval=2)
+
+    def test_rechecks_reward_panel_before_every_target(self):
+        first, second = object(), object()
+        task = self.task(
+            [None], [first, second, None], panels=[True, True, False, True, True],
+            claimed=[ACTIVITY_REWARD_TIERS],
+        )
+        self.assertTrue(task.claim_activity_rewards())
+        panels = [call for call in task.find_one.call_args_list if call.args[0] == Labels.f1_activity_panel]
+        self.assertEqual([call.kwargs.get("threshold", 0) for call in panels], [0, 0.85, 0.85, 0.85, 0.85])
+        self.assertEqual(task.get_activity_reward_box.call_count, 3)
+        self.assertEqual([call.args[0] for call in task.operate_click.call_args_list], [first, second])
+        self.assertEqual([call.kwargs["interval"] for call in task.operate_click.call_args_list], [2, 2])
+
+    def test_reward_panel_lost_after_click_ignores_same_position(self):
+        reward = object()
+        task = self.task([None], [reward] * 6, panels=[True, True] + [False] * 5)
+        self.assertFalse(task.claim_activity_rewards())
+        task.operate_click.assert_called_once_with(reward, interval=2)
+        task.get_activity_reward_box.assert_called_once()
+        task.claimed_activity_reward_tiers.assert_not_called()
 
     def test_off_panel_frame_never_clicks_a_bright_rectangle(self):
         task = self.task([None], [object()], panels=[False] * 6)

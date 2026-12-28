@@ -132,8 +132,8 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
         )
         self.sleep(1)
 
-        def claim_ready_mission():
-            if not self.find_one(Labels.f1_activity_panel):
+        def claim_ready_mission(*, panel_threshold=0):
+            if not self.find_one(Labels.f1_activity_panel, threshold=panel_threshold):
                 return False
             target = self.find_one(Labels.f1_activity_mission, box=Labels.box_f1_activity_claim)
             if not target:
@@ -150,11 +150,11 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
 
         def claim_ready_reward():
             # A mission can become claimable while the reward bar is refreshing.
-            if not claim_ready_mission():
+            if not claim_ready_mission(panel_threshold=0.85):
                 return False
             current = self.get_activity_reward_box()
             if current:
-                self.operate_click(current, interval=1)
+                self.operate_click(current, interval=2)
                 return False
             return self.claimed_activity_reward_tiers() == ACTIVITY_REWARD_TIERS
 
@@ -177,7 +177,7 @@ class DailyClaimTask(RewardStatusInspectionMixin, BaseStaminaTask):
         box = self.get_box_by_name(Labels.box_f1_activity_reward)
         mask = iu.binarize_bgr_by_brightness(self.frame, threshold=245, to_bgr=False)
         mask = iu.morphology_mask(mask, kernel_size=7, to_bgr=True)
-        reward_boxes = find_color_rectangles(
+        reward_boxes: list[Box] = find_color_rectangles(
             mask, color_range=text_white_color, min_width=10, min_height=10, box=box, threshold=0.6
         )
         if reward_boxes:
