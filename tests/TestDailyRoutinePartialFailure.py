@@ -1,9 +1,9 @@
 from threading import Lock
-from types import SimpleNamespace
+from datetime import date
 import unittest
 from unittest.mock import Mock, patch
 from ok import TaskDisabledException
-from src.tasks.daily.DailyRoutineTask import DailyRoutineTask
+from src.tasks.daily.DailyRoutineTask import DailyRoutineEntry, DailyRoutineTask
 from src.tasks.onetime.AnomalyHunter import AnomalyHunter
 
 
@@ -29,7 +29,7 @@ class TestDailyRoutinePartialFailure(unittest.TestCase):
             registry.append(classes["bad"]())
         routine.get_tasks = Mock(return_value=registry)
         routine.entries_by_id = Mock(return_value={
-            name: SimpleNamespace(task_class=task_class) for name, task_class in classes.items()
+            name: DailyRoutineEntry(name, task_class) for name, task_class in classes.items()
         })
         routine.normalize_items = Mock(return_value=[
             {"id": name, "enabled": True} for name in classes
@@ -39,7 +39,7 @@ class TestDailyRoutinePartialFailure(unittest.TestCase):
         routine.task_status = {}
         routine._record_lock = Lock()
         routine._record = type("RoutineRecord", (dict,), {"save_file": Mock()})()
-        routine._game_day = Mock(return_value="2026-12-19")
+        routine.game_day = Mock(return_value=date(2026, 12, 19))
         routine.single_task_request = None
         routine._plugin_configs_checked = False
         routine.routine_task_configs = Mock()

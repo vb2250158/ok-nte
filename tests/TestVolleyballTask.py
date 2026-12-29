@@ -29,12 +29,31 @@ class TestVolleyballTask(unittest.TestCase):
         task.send_key_down = Mock()
         task.sleep = Mock()
         task.next_frame = Mock()
+        task.log_info = Mock()
         task.log_warning = Mock()
 
     def test_all_starting_views_reach_player_view(self):
         task = self.task
+        for initial in range(3):
+            with self.subTest(initial=initial):
+                task._player_view_selected = False
+                task.send_key.reset_mock()
+                task.move_mouse_relative.reset_mock()
+                task.find_one.side_effect = lambda label: (
+                    (initial + task.send_key.call_count) % 3 != 0
+                )
+                self.assertTrue(task.prepare_overhead_view())
+                self.assertEqual(task.send_key.call_count, (4, 3, 2)[initial])
+                self.assertEqual((initial + task.send_key.call_count) % 3, 1)
+                self.assertTrue(all(c.args == ("z",) for c in task.send_key.call_args_list))
+                dx, dy = task.move_mouse_relative.call_args.args
+                self.assertEqual(dx, 0)
+                self.assertGreater(dy, 0)
+
+    def test_lost_camera_keys_still_reach_player_view(self):
+        task = self.task
         # 0 = ball, 1 = player, 2 = distant player. Sending a key need not switch views.
-        for initial, lost in ((0, None), (1, None), (2, None), (0, 1), (2, 2)):
+        for initial, lost in ((0, 1), (2, 2)):
             with self.subTest(initial=initial, lost=lost):
                 task._player_view_selected = False
                 task.send_key.reset_mock()
@@ -60,7 +79,6 @@ class TestVolleyballTask(unittest.TestCase):
 
     def test_camera_requires_match_and_confirmed_icon(self):
         task = self.task
-        task.log_info = Mock()
         task.find_exit.return_value = False
         self.assertFalse(task.prepare_overhead_view())
         task.send_key.assert_not_called()
@@ -69,6 +87,22 @@ class TestVolleyballTask(unittest.TestCase):
             task.find_one.return_value = visible
             self.assertFalse(task.prepare_overhead_view())
         task.move_mouse_relative.assert_not_called()
+
+    def test_retries_z_while_ball_view_persists_until_icon_confirms(self):
+        task = self.task
+        task.find_one.side_effect = [None, None, Box(2501, 582, 28, 24)]
+        self.assertTrue(task.prepare_overhead_view())
+        self.assertEqual([c.args for c in task.send_key.call_args_list], [("z",)] * 3)
+        task.move_mouse_relative.assert_called_once()
+
+    def test_final_step_delayed_icon_does_not_require_another_z(self):
+        task = self.task
+        icon = Box(2501, 582, 28, 24)
+        task.find_one.side_effect = [icon] * 5 + [None, None, icon]
+        task.wait_until.side_effect = lambda condition, **kwargs: condition() or condition()
+        self.assertTrue(task.prepare_overhead_view())
+        self.assertEqual([c.args for c in task.send_key.call_args_list], [("z",)] * 7)
+        task.move_mouse_relative.assert_called_once()
 
     def test_final_wait_allows_delayed_icon_without_another_key(self):
         task = self.task
@@ -122,12 +156,17 @@ class TestVolleyballTask(unittest.TestCase):
         task.get_task_by_class = Mock()
         task.wait_until.return_value = None
         task.wait_until.side_effect = None
-        task.find_one.side_effect = lambda label, **kwargs: (
-            Box(1800, 676, 90, 88) if label == Labels.volleyball_land_mark else None
-        )
+
+        def find(label, **kwargs):
+            if label == Labels.volleyball_land_mark:
+                return Box(1800, 676, 90, 88)
+            return None
+
+        task.find_one.side_effect = find
         task.executor.next_frame.side_effect = TaskDisabledException("stop")
         with self.assertRaises(TaskDisabledException):
             task.auto_play()
+        task.log_warning.assert_called_once()
         task.move_mouse_relative.assert_not_called()
         self.assertEqual(task.find_one.call_args.args, (Labels.volleyball_land_mark,))
         task.send_key_down.assert_called_once_with("d")
@@ -136,7 +175,6 @@ class TestVolleyballTask(unittest.TestCase):
     def test_one_view_selection_per_run_and_one_tilt_per_match(self):
         task = self.task
         task.get_task_by_class = Mock()
-        task.log_info = Mock()
         task.is_service = Mock(return_value=False)
         tilts_at_round_start = []
 
@@ -171,6 +209,7 @@ class TestVolleyballTask(unittest.TestCase):
         with self.assertRaises(TaskDisabledException):
             task.auto_play()
         self.assertEqual([c.args for c in task.send_key.call_args_list], [("z",), ("z",)])
+        task.log_warning.assert_not_called()
         self.assertEqual(task.move_mouse_relative.call_count, 2)
         self.assertEqual(tilts_at_round_start, [1, 2])
         task.operate_click.assert_called_once()
