@@ -172,8 +172,8 @@ config = {
     "window_size": {  # ok-script窗口大小
         "width": 1200,
         "height": 800,
-        "min_width": 1200,
-        "min_height": 800,
+        "min_width": 960,
+        "min_height": 640,
     },
     "supported_resolution": {
         "ratio": "16:9",  # 支持的游戏分辨率
@@ -270,6 +270,7 @@ config = {
         ["src.tasks.daily.FountainTask", "FountainTask"],
         ["src.tasks.daily.FurnitureTask", "FurnitureTask"],
         ["src.tasks.daily.CinemaDateTask", "CinemaDateTask"],
+        ["src.tasks.daily.DailyNightsTask", "DailyNightsTask"],
         ["src.tasks.daily.StoreTask", "StoreTask"],
     ],
     "trigger_tasks": [  # 不断执行的触发式任务
