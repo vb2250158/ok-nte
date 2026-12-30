@@ -21,7 +21,7 @@ class TestAnomalyHunterClaimFallback(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         hunter._executor = SimpleNamespace(config_folder=temporary.name)
-        hunter.config = {}
+        hunter.config = {hunter.CONF_HUNTER_TARGET: "Tear of the Sea"}
         if keep_reward_dungeon is not None:
             hunter.config[hunter.CONF_KEEP_DUNGEON] = keep_reward_dungeon
         hunter.info_set = Mock()
@@ -156,7 +156,7 @@ class TestAnomalyHunterClaimFallback(unittest.TestCase):
 
     def test_unexpected_error_exits_and_propagates_when_enabled(self):
         hunter = object.__new__(AnomalyHunter)
-        hunter.config = {hunter.CONF_KEEP_DUNGEON: True}
+        hunter.config = {hunter.CONF_KEEP_DUNGEON: True, hunter.CONF_HUNTER_TARGET: "Water Moon Pick"}
         error = RuntimeError("unexpected error")
         hunter.do_run = Mock(side_effect=error)
         hunter.exit_anomaly = Mock()
@@ -198,16 +198,43 @@ class TestAnomalyHunterWorldBossIntegration(unittest.TestCase):
         self.assertEqual(schema.config_type[AnomalyHunter.CONF_HUNTER_TARGET]["type"], "drop_down")
         schema.add_claim_reward_count_config.assert_called_once_with()
 
-    def test_normalize_target_keeps_valid_name_and_falls_back_on_unknown(self):
+    def test_normalize_target_keeps_valid_names_and_rejects_unknown(self):
         hunter = object.__new__(AnomalyHunter)
-        hunter.log_warning = Mock()
-        default_target = WORLDBOSS_ITEM.list_names()[0]
-
-        self.assertEqual(hunter.normalize_target(None), default_target)
         self.assertEqual(hunter.normalize_target("Tear of the Sea"), "Tear of the Sea")
-        hunter.log_warning.assert_not_called()
-        self.assertEqual(hunter.normalize_target("unknown_boss"), default_target)
-        hunter.log_warning.assert_called_once()
+        for label in ("囿巢鸟", "围巢鸟", "护巢残片", "Nestbound Bird", "Nest Guard Fragment"):
+            self.assertEqual(hunter.normalize_target(label), "Nest Guard Fragment")
+        for value in (None, "", "unknown_boss", "囿巢鸟 ", "护巢残片×2"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                hunter.normalize_target(value)
+
+    def test_missing_target_schema_preserves_choice_and_repairs_other_fields(self):
+        hunter = object.__new__(AnomalyHunter)
+        key, flag = hunter.CONF_HUNTER_TARGET, hunter.CONF_KEEP_DUNGEON
+        hunter.default_config, hunter.config_type = {flag: False}, {}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "AnomalyHunter.json"
+            with patch("ok.util.config.get_relative_path", return_value=str(path)):
+                for raw in ("囿巢鸟", "护巢残片", "unknown", "", None):
+                    with self.subTest(raw=raw):
+                        write_json_file(path, {key: raw, flag: "bad"})
+                        hunter.load_config()
+                        self.assertEqual(read_json_file(path), {key: raw, flag: False})
+                write_json_file(path, {flag: "bad"})
+                hunter.load_config()
+                self.assertEqual(read_json_file(path), {flag: False})
+
+    def test_invalid_target_does_not_enter_or_exit_a_dungeon(self):
+        hunter = object.__new__(AnomalyHunter)
+        hunter.config = {hunter.CONF_HUNTER_TARGET: "unknown"}
+        hunter._assert_hunter_guard_clear = Mock()
+        hunter.ensure_main = Mock()
+        hunter.exit_anomaly = Mock()
+        with self.assertRaises(ValueError):
+            hunter.run()
+        with self.assertRaises(ValueError):
+            hunter.do_run()
+        hunter.ensure_main.assert_not_called()
+        hunter.exit_anomaly.assert_not_called()
 
     def test_load_config_migrates_saved_boss_even_if_save_fails(self):
         hunter = object.__new__(AnomalyHunter)

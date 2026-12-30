@@ -21,6 +21,30 @@ class _KeepRewardDungeonError(RuntimeError):
     pass
 
 
+class HunterTargetConfig(Config):
+    """Validate a saved choice before the SDK substitutes a dropdown default."""
+
+    def verify_config(self, current, default_config):
+        if not current:  # A new daily profile has no saved fields.
+            return super().verify_config(current, default_config)
+
+        key = AnomalyHunter.CONF_HUNTER_TARGET
+        original = current.get(key)
+        target = AnomalyHunter.migrate_target(original)
+        if key in default_config and isinstance(target, str) and target in WORLDBOSS_ITEM.list_names():
+            changed = super().verify_config({**current, key: target}, default_config)
+            return changed or AnomalyHunter.should_migrate(original, target)
+
+        # Keep the unrecognized choice editable, while still validating other fields.
+        values, defaults = current.copy(), default_config.copy()
+        values.pop(key, None)
+        defaults.pop(key, None)
+        changed = super().verify_config(values, defaults)
+        if key in current or key in default_config:
+            dict.__setitem__(self, key, original)
+        return changed
+
+
 class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
     # --- 配置项键名 ---
     CONF_HUNTER_TARGET = "追猎目标"
@@ -37,6 +61,13 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         "塞润尼缇": "Confessional Flower Seed",
         "黑之书": "A Page from Delusion's Shore",
         "海囚": "Tear of the Sea",
+        "护巢残片": "Nest Guard Fragment",
+        "囿巢鸟": "Nest Guard Fragment",
+        "囿巢鳥": "Nest Guard Fragment",
+        "Nestbound Bird": "Nest Guard Fragment",
+        "Ave de nido": "Nest Guard Fragment",
+        "巣囚鳥": "Nest Guard Fragment",
+        "둥지새": "Nest Guard Fragment",
         "围巢鸟": "Nest Guard Fragment",
         "斑蝶": TARGET_COLORFUL_TICKET_STUB,
     }
@@ -99,23 +130,18 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
             return replacement
         return target
 
+    @staticmethod
+    def should_migrate(original, target):
+        # Preserve the selected label on disk until the user edits the profile.
+        return target != original and target != "Nest Guard Fragment"
+
     def load_config(self):
-        target_key = self.CONF_HUNTER_TARGET
-
-        # Validate the mapped target during loading so Config keeps the old value until we save it.
-        def validate_saved_value(key, value):
-            if key == target_key:
-                value = self.migrate_target(value)
-            return self.validate(key, value)
-
-        config = Config(
-            self.__class__.__name__, self.default_config, validator=validate_saved_value
+        self.config = HunterTargetConfig(
+            self.__class__.__name__, self.default_config, validator=self.validate
         )
-        config.validator = self.validate
-        config[target_key] = self.migrate_target(config[target_key])
-        self.config = config
 
     def run(self):
+        self.normalize_target(self.config.get(self.CONF_HUNTER_TARGET))
         super().run()
         exit_anomaly = True
         try:
@@ -325,14 +351,14 @@ class AnomalyHunter(BaseStaminaTask, BaseCombatTask):
         self.operate_click(*self.pos.panels.f1.domain.hunter, after_sleep=1.5)
 
     def normalize_target(self, target: str | None) -> str:
+        if target is None or target == "":
+            raise ValueError("未设置追猎目标, 请先选择追猎素材")
         names = WORLDBOSS_ITEM.list_names()
         if not names:
             raise ValueError("没有可用的追猎素材, 请检查资源是否完整")
-        if target is None:
-            return names[0]
-        if target not in names:
-            self.log_warning(f"未知追猎目标: {target}, 默认执行: {names[0]}")
-            return names[0]
+        target = self.migrate_target(target)
+        if not isinstance(target, str) or target not in names:
+            raise ValueError("未知追猎目标或素材缺失, 请检查追猎配置")
         return target
 
     def get_target_list_box(self) -> Box:

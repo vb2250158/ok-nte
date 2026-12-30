@@ -334,6 +334,35 @@ class TestDailyRoutineConfig(unittest.TestCase):
 
         self.assertEqual([item["id"] for item in items if item["enabled"]], ["gift"])
 
+    def test_daily_hunter_does_not_replace_a_saved_target_on_open(self):
+        task_id = "daily_anomaly_hunter"
+        key = AnomalyHunter.CONF_HUNTER_TARGET
+        budget = AnomalyHunter.CONF_DAILY_BUDGET_LIMIT
+        hunter = object.__new__(AnomalyHunter)
+        task = _new_routine()
+        schema = task.daily_task_schema(task_id, hunter)
+        hunter.default_config, hunter.config_type = schema.default_config, schema.config_type
+        for raw in ("囿巢鸟", "护巢残片", "围巢鸟", "", "unknown"):
+            with self.subTest(raw=raw), _temporary_config_folder() as folder:
+                path = folder / "DailyRoutineTaskConfigs.json"
+                data = task.default_task_configs()
+                data[task_id] = {**schema.default_config, key: raw}
+                write_json_file(path, data)
+                task.on_create()
+                profile = task.daily_task_config(task_id, hunter, schema)
+                RoutineConfig.flush()
+                self.assertEqual(read_json_file(path), data)
+                if raw in ("", "unknown"):
+                    with self.assertRaises(ValueError):
+                        hunter.normalize_target(profile[key])
+                else:
+                    self.assertEqual(profile[key], "Nest Guard Fragment")
+                profile[budget] = True
+                RoutineConfig.flush()
+                saved = read_json_file(path)[task_id]
+                self.assertTrue(saved[budget])
+                self.assertEqual(saved[key], profile[key])
+
     def test_daily_anomaly_hunter_migrates_saved_boss_before_opening_task_config(self):
         routine_task = _new_routine()
         task_id = "daily_anomaly_hunter"

@@ -28,7 +28,7 @@ from src.tasks.daily.GiftTask import GiftTask
 from src.tasks.daily.NaturalStaminaContinuation import NaturalStaminaContinuation
 from src.tasks.daily.StoreTask import StoreTask
 from src.tasks.NTEOneTimeTask import NTEOneTimeTask
-from src.tasks.onetime.AnomalyHunter import AnomalyHunter
+from src.tasks.onetime.AnomalyHunter import AnomalyHunter, HunterTargetConfig
 from src.tasks.onetime.AnomalyPilgrimage import AnomalyPilgrimage
 from src.tasks.onetime.AnomalyTask import AnomalyTask
 
@@ -305,6 +305,10 @@ class DailyTaskRegistryAmbiguousError(ValueError):
     pass
 
 
+class _HunterDailyConfig(HunterTargetConfig, DailyTaskConfig):
+    pass
+
+
 class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
     CONF_RESET_TODAY = "重置今日日常记录"
     CONF_ITEMS = "Routine Items"
@@ -431,7 +435,7 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         target_key = AnomalyHunter.CONF_HUNTER_TARGET
         target = hunter_config.get(target_key)
         migrated = AnomalyHunter.migrate_target(target)
-        if migrated != target:
+        if AnomalyHunter.should_migrate(target, migrated):
             self.routine_task_configs[_ANOMALY_HUNTER_ID] = {**hunter_config, target_key: migrated}
 
     def _current_progress(self):
@@ -649,7 +653,8 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
     def daily_task_config(self, task_id, task, schema=None) -> DailyTaskConfig:
         if schema is None:
             schema = self.daily_task_schema(task_id, task)
-        return DailyTaskConfig(self.routine_task_configs, task_id, task, schema.default_config)
+        config_type = _HunterDailyConfig if task_id == _ANOMALY_HUNTER_ID else DailyTaskConfig
+        return config_type(self.routine_task_configs, task_id, task, schema.default_config)
 
     def run(self, *, resume_record: bool = False):
         request, self.single_task_request = self.single_task_request, None
