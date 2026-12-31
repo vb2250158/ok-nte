@@ -1282,7 +1282,7 @@ class BaseNTETask(
         box = self.box_of_screen(0.2645, 0.6167, 0.7352, 0.6785, name="reward_area")
         return self.find_feature(Labels.claim_icon, box=box)
 
-    def get_stamina(self):
+    def get_stamina(self, info_set=True):
         def fix_stamina_ocr_slash(text):
             if len(text) < 4:
                 return text
@@ -1303,7 +1303,8 @@ class BaseNTETask(
         for box in boxes:
             if match := stamina_re.fullmatch(fix_stamina_ocr_slash(box.name.strip())):
                 current = int(match.group(1))
-                self.info_set("当前体力", current)
+                if info_set:
+                    self.info_set("当前体力", current)
                 return current
         return -1
 
