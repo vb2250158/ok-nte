@@ -1017,6 +1017,94 @@ class TestDailyRoutineSchedule(unittest.TestCase):
         self.assertEqual(task.task_status, {"daily_claim": "success", "coffee": "failed"})
         self.assertEqual(task._record["results"], {"daily_claim": "success"})
 
+    def test_non_retryable_failure_is_reported_and_skipped_only_for_current_day(self):
+        task, children = _batch(self, "gift")
+        gift = children["gift"]
+
+        def missing_gift():
+            gift.set_daily_failure_reason("No gift on page 1", retryable=False)
+            return False
+
+        gift.do_run.side_effect = missing_gift
+        with patch.object(task, "game_day", return_value=date(2026, 12, 30)):
+            self.assertTrue(task.do_run())
+            report = task.log_bot_info.call_args.args[0]
+            self.assertIn("Failed: 1", report)
+            self.assertIn("└ No gift on page 1", report)
+            self.assertEqual(
+                read_json_file(task._record.config_file)["results"], {"gift": "failed_no_retry"}
+            )
+            self.assertTrue(task.do_run())
+            gift.do_run.assert_called_once()
+            self.assertIn("failed today, no retry needed", task.info["skipped"])
+
+        gift.do_run.side_effect = None
+        gift.do_run.return_value = False
+        with patch.object(task, "game_day", return_value=date(2026, 12, 31)):
+            self.assertFalse(task.do_run())
+            self.assertEqual(gift.do_run.call_count, 2)
+
+    def test_mixed_failures_retry_only_retryable_tasks(self):
+        task, children = _batch(self, "coffee", "gift")
+
+        def missing_gift():
+            children["gift"].set_daily_failure_reason("No gift", retryable=False)
+            return False
+
+        children["gift"].do_run.side_effect = missing_gift
+        children["coffee"].do_run.side_effect = [False, True]
+        self.assertFalse(task.do_run())
+        self.assertTrue(task.do_run())
+        children["gift"].do_run.assert_called_once()
+        self.assertEqual(children["coffee"].do_run.call_count, 2)
+
+    @patch.object(NTEOneTimeTask, "run")
+    def test_new_request_rechecks_corrected_settings_and_releases_stale_failure(self, _prepare):
+        task, children = _batch(self, "gift")
+        task._plugin_configs_checked = True
+        task._record.update(date=task.game_day().isoformat(), results={"gift": "failed_no_retry"})
+        gift = children["gift"]
+        gift.do_run.side_effect = [False, True]
+        self.assertTrue(task.run(resume_record=True))
+        gift.do_run.assert_not_called()
+        self.assertFalse(task.run())
+        self.assertEqual(task.task_status["gift"], "failed")
+        self.assertTrue(task.run(resume_record=True))
+        self.assertEqual(gift.do_run.call_count, 2)
+        self.assertEqual(task._record["results"], {"gift": "success"})
+
+    @patch.object(NTEOneTimeTask, "run")
+    def test_manual_single_gift_rechecks_live_count_without_repeating_completed_gift(self, _prepare):
+        task, children = _batch(self, "gift")
+        task._plugin_configs_checked = True
+        task._record.update(date=task.game_day().isoformat(), results={"gift": "failed_no_retry"})
+        gift = children["gift"]
+        gift._read_character_gift_remaining = Mock(return_value=2)
+        gift._give_once = Mock()
+        gift._find_gift_box = Mock()
+        summary = {"success": 0, "skipped": [], "failed": []}
+
+        def check():
+            gift._give_profile("p", {"display_name": "P", "target_count": 1}, summary)
+            return not summary["failed"]
+
+        gift.do_run.side_effect = check
+        task.request_single_task("gift")
+        task.run()
+        gift._read_character_gift_remaining.assert_called_once()
+        gift._find_gift_box.assert_not_called()
+        gift._give_once.assert_not_called()
+        self.assertEqual(len(summary["skipped"]), 1)
+        self.assertEqual(task._record["results"], {"gift": "failed_no_retry"})
+
+    def test_internal_retry_skips_a_terminal_busy_gift_but_runs_other_items(self):
+        task, children = _batch(self, "coffee", "gift")
+        task._record.update(date=task.game_day().isoformat(), results={"gift": "failed_no_retry"})
+        children["gift"]._enabled = True
+        self.assertTrue(task.do_run())
+        children["coffee"].do_run.assert_called_once()
+        children["gift"].do_run.assert_not_called()
+
     def test_conflicting_later_task_prevents_partial_execution(self):
         for state in ("_enabled", "running"):
             with self.subTest(state=state):

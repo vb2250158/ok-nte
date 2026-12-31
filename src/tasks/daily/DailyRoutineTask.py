@@ -187,6 +187,7 @@ REPORT_STATES_ZH = {
     "interrupted": "❌ 异常中断",
     "already_done": "今日已成功",
     "already_skipped": "今日已跳过",
+    "no_retry": "今日已失败, 无需重试",
     "not_scheduled_today": "非今日执行计划",
     "empty": "无",
 }
@@ -197,6 +198,7 @@ REPORT_STATES_EN = {
     "interrupted": "❌ Interrupted",
     "already_done": "already completed today",
     "already_skipped": "already skipped today",
+    "no_retry": "failed today, no retry needed",
     "not_scheduled_today": "not scheduled today",
     "empty": "None",
 }
@@ -277,6 +279,7 @@ class _RoutineStatus(StrEnum):
     RUNNING = "running"
     SUCCESS = "success"
     FAILED = "failed"
+    FAILED_NO_RETRY = "failed_no_retry"
     SKIPPED = "skipped"
 
 
@@ -291,9 +294,11 @@ def _task_is_busy(task):
     return task is not None and (task.enabled or task.running)
 
 
-def _skip_reason(schedule, day, previous, resume_record):
+def _skip_reason(schedule, day, previous, resume_record, new_request):
     if schedule["mode"] == SCHEDULE_MODE_WEEKLY and day.isoweekday() not in schedule["weekdays"]:
         return "not_scheduled_today"
+    if previous == _RoutineStatus.FAILED_NO_RETRY and (resume_record is True or not new_request):
+        return "no_retry"
     if resume_record is not True:
         return None
     if previous == _RoutineStatus.SUCCESS:
@@ -679,12 +684,12 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
                     self._run_routine_task(task_id, task, single_request=request)
                 return
             super().run()
-            return self.do_run(resume_record=True) if resume_record is True else self.do_run()
+            return self.do_run(resume_record=resume_record, new_request=True)
         finally:
             self.clear_unfinished_statuses()
 
-    def do_run(self, *, resume_record: bool = False) -> bool:
-        """Recheck selected tasks by default. Resume only within the caller's current profile."""
+    def do_run(self, *, resume_record: bool = False, new_request: bool = False) -> bool:
+        """A new run can recheck corrected settings. Retries honor today's terminal failures."""
         skip_reasons = {}
         try:
             self.scene.set_logged_in(False)
@@ -717,7 +722,7 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             day, results = self._current_progress()
             if any(
                 _task_is_busy(task)
-                and not _skip_reason(schedule, day, results.get(key), resume_record)
+                and not _skip_reason(schedule, day, results.get(key), resume_record, new_request)
                 for key, (task, schedule) in batch.items()
             ):
                 self.log_warning("日常任务中的任务已在运行或排队, 跳过重复入队")
@@ -726,7 +731,9 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             self.log_info("开始执行日常任务")
             for task_id, (task, schedule) in batch.items():
                 day, results = self._current_progress()
-                reason = _skip_reason(schedule, day, results.get(task_id), resume_record)
+                reason = _skip_reason(
+                    schedule, day, results.get(task_id), resume_record, new_request
+                )
                 if reason:
                     skip_reasons[task_id] = reason
                     self.task_status[task_id] = _RoutineStatus.SKIPPED
@@ -736,7 +743,13 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
                     return False
                 self._execute_routine_item(task_id, task)
                 status = self.task_status[task_id]
-                if task is None or status == _RoutineStatus.FAILED:
+                if task is None:
+                    continue
+                # A retryable result after a settings change supersedes a terminal failure.
+                if (
+                    status == _RoutineStatus.FAILED
+                    and results.get(task_id) != _RoutineStatus.FAILED_NO_RETRY
+                ):
                     continue
                 self._record.update(date=day.isoformat(), results={**results, task_id: status})
                 self._record.save_file()
@@ -772,7 +785,7 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         except Exception as error:
             self.log_error(f"任务运行失败: {task.name}", error)
         result = self.task_status[task_id]
-        if result == _RoutineStatus.FAILED:
+        if result in (_RoutineStatus.FAILED, _RoutineStatus.FAILED_NO_RETRY):
             self.screenshot(f"daily_routine_fail_{task_id}")
         if result != _RoutineStatus.SKIPPED:
             message = "任务完成" if result == _RoutineStatus.SUCCESS else "任务失败"
@@ -782,6 +795,7 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         self.task_status[task_id] = _RoutineStatus.RUNNING
         try:
             task.info_clear()
+            task.daily_failure_retryable = True
             self.info_set("当前任务", task.name)
             if single_request is None:
                 self.log_info(f"开始任务: {task.name}")
@@ -810,6 +824,8 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             raise
         if result is None:
             self.task_status[task_id] = _RoutineStatus.SKIPPED
+        elif not result and not task.daily_failure_retryable:
+            self.task_status[task_id] = _RoutineStatus.FAILED_NO_RETRY
         else:
             self.task_status[task_id] = _RoutineStatus.SUCCESS if result else _RoutineStatus.FAILED
 
@@ -819,6 +835,8 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
         results = {"success": [], "failed": [], "skipped": []}
         items = {status: [] for status in results}
         for task_id, status in self.task_status.items():
+            if status == _RoutineStatus.FAILED_NO_RETRY:
+                status = _RoutineStatus.FAILED
             if status not in results:
                 continue
             try:
