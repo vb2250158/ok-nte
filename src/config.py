@@ -268,10 +268,12 @@ config = {
         ["src.tasks.daily.GiftTask", "GiftTask"],
         ["src.tasks.daily.CoffeeTask", "CoffeeTask"],
         ["src.tasks.daily.FountainTask", "FountainTask"],
+        ["src.tasks.daily.EventClaimTask", "EventClaimTask"],
         ["src.tasks.daily.FurnitureTask", "FurnitureTask"],
         ["src.tasks.daily.CinemaDateTask", "CinemaDateTask"],
         ["src.tasks.daily.DailyNightsTask", "DailyNightsTask"],
         ["src.tasks.daily.StoreTask", "StoreTask"],
+        ["src.tasks.daily.ElymsIdleTask", "ElymsIdleTask"],
     ],
     "trigger_tasks": [  # 不断执行的触发式任务
         ["src.tasks.trigger.AutoCombatTask", "AutoCombatTask"],
