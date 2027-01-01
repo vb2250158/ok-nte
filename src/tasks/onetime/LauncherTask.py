@@ -9,7 +9,8 @@ import win32gui
 import win32process
 import win32ts
 from ok import FinishedException, TaskDisabledException, og
-from ok.util.process import execute, is_admin
+from ok.util.color import calculate_color_percentage
+from ok.util.process import is_admin
 
 from src import GAME_EXE, LAUNCHER_EXE
 from src.events import communicate
@@ -111,7 +112,6 @@ class LauncherTask(BaseNTETask):
         self.log_info(f"Game process check: {self._format_process(game_proc)}")
         if game_proc:
             self.log_info("Game is already running; preparing game capture")
-            self._update_launcher_path_from_game(game_proc.get("exe"))
             self._wait_for_game_and_capture(time_out=120, settle_window=False)
             return
 
@@ -124,12 +124,15 @@ class LauncherTask(BaseNTETask):
 
     def _prepare_launcher(self):
         launcher_proc = self._find_process(LAUNCHER_EXE)
-        self.log_info(f"Launcher process check: {self._format_process(launcher_proc)}")
+        configured = self.config.get(self.CONF_PATH, "").strip()
+        entry = self._extract_launcher_path(configured) if configured else ""
+        if configured and not entry and not launcher_proc:
+            raise TaskDisabledException("Cannot resolve the configured official launcher")
         if launcher_proc:
             self.log_info("Launcher is already running")
         else:
-            launcher_path = self._get_launcher_path()
-            if not launcher_path:
+            entry = entry or self._find_launcher_path_from_registry()
+            if not entry:
                 self.log_error(
                     self.tr("未在配置或注册表中找到启动器路径, 请手动启动异环启动器"), notify=True
                 )
@@ -137,15 +140,11 @@ class LauncherTask(BaseNTETask):
                     "Launcher path not found. Please set Launcher Path to a launcher executable"
                 )
 
-            self.log_info(f"Starting launcher from configured path: {launcher_path}")
-            if not execute(launcher_path):
-                self.log_error(
-                    self.tr("无法从路径启动异环启动器: {launcher_path}").format(
-                        launcher_path=launcher_path
-                    ),
-                    notify=True,
-                )
-                raise TaskDisabledException(f"Invalid launcher path: {launcher_path}")
+            # Hand the verified executable directly to Windows without any registry arguments.
+            try:
+                os.startfile(entry, "open", cwd=os.path.dirname(entry))
+            except OSError as exc:
+                raise TaskDisabledException("Cannot start the official launcher") from exc
 
         launcher_proc = self._wait_for_process(
             LAUNCHER_EXE,
@@ -155,8 +154,18 @@ class LauncherTask(BaseNTETask):
             self.log_error("Timed out waiting for launcher window")
             raise TaskDisabledException("Timed out waiting for launcher window")
 
-        self.log_info(f"Launcher process ready: {self._format_process(launcher_proc)}")
-        self._update_launcher_path(launcher_proc.get("exe"))
+        ui_path = launcher_proc.get("exe")
+        expected_path = entry or self._configured_path(configured)
+        if configured or entry:
+            # Platform-managed clients may already have their own launcher running.
+            allowed = self._entries_for_window(ui_path)
+            if ui_path and "steamapps" in ui_path.lower().split(os.sep):
+                allowed.append(ui_path)
+            if not expected_path or not any(
+                os.path.normcase(expected_path) == os.path.normcase(path) for path in allowed
+            ):
+                raise TaskDisabledException("Unexpected launcher installation")
+        self._launcher_pid = launcher_proc["pid"]
 
     def _capture_game(self):
         self.log_info(
@@ -188,75 +197,223 @@ class LauncherTask(BaseNTETask):
             f"current_task={current_task}"
         )
 
+    # Preserve the normal launch timeout while a large update is active, with a hard limit.
+    UPDATE_ALLOWANCE = 60 * 60
+    MAX_POPUP_RETRIES = 3
+    _RETRY = re.compile(r"重试|重試|retry|再試行|다시\s*시도|reintentar|tentar novamente", re.I)
+    _NEUTRAL = re.compile(
+        r"提示|取消|关闭|關閉|notice|cancel|close|キャンセル|閉じる|취소|닫기|cancelar|cerrar|fechar",
+        re.I,
+    )
+    # Match the whole message, never a keyword embedded in a login or purchase prompt.
+    _RETRYABLE_ERROR = re.compile(
+        r"(?:(?:网络|網絡|網路)(?:连接|連接|連線)?|(?:游戏|遊戲|客户端|客戶端|资源|資源)?(?:更新|下载|下載))"
+        r"(?:异常|異常|错误|錯誤|失败|失敗|超时|逾時)"
+        r"|(?:network(?: connection)?|download|(?:game |client )?update) (?:failed|error|timed out)"
+        r"|(?:ネットワーク|ダウンロード|アップデート)(?:エラー|に失敗しました)"
+        r"|(?:네트워크|다운로드|업데이트) (?:오류|실패)"
+        r"|error de (?:red|descarga|actualización)|erro de (?:rede|download|atualização)",
+        re.I,
+    )
+
+    _RATE = re.compile(r"(?<![\d.-])(\d{1,3}(?:\.\d+)?)\s*[%％]")
+    _SIZE = re.compile(
+        r"(?<![\d.-])(\d+(?:\.\d+)?)\s*([KMGT]i?B)?\s*/\s*(\d+(?:\.\d+)?)\s*([KMGT]i?B)\b",
+        re.I,
+    )
+    _PROGRESS_LABEL = re.compile(
+        r"(?:正在)?(?:下载|下載|更新)(?:中|进度|進度)?|downloading|updating|progress|"
+        r"ダウンロード中|アップデート中|다운로드 중|업데이트 중|descargando|baixando",
+        re.I,
+    )
+
+    def _read_update_progress(self, frame):
+        """Only unambiguous update values can extend the wait or rearm a retry."""
+        lines = self.ocr(0.42, 0.68, 1.0, 1.0, frame=frame, log=False) or []
+        values = []
+        for line in lines:
+            text = line.name.replace(",", ".")
+            if not re.search(r"[%％]|\d\s*(?:[KMGT]i?B)?\s*/\s*\d", text, re.I):
+                continue
+            label = self._RATE.sub("", self._SIZE.sub("", text)).strip(" ()（）:：")
+            if label and not self._PROGRESS_LABEL.fullmatch(label):
+                return None
+            values.append(text)
+        text = " ".join(values)
+        rates, pairs = self._RATE.findall(text), self._SIZE.findall(text)
+        if len(rates) > 1 or len(pairs) > 1:
+            return None
+        percent = float(rates[0]) if rates else None
+        if percent is not None and percent > 100:
+            return None
+        if pairs:
+            done, unit, total, total_unit = pairs[0]
+            if not float(total):
+                return None
+
+            def size(value, suffix):
+                power = "KMGT".index(suffix[0].upper()) + 1
+                return float(value) * (1024 if len(suffix) == 3 else 1000) ** power
+
+            measured = size(done, unit or total_unit) / size(total, total_unit) * 100
+            if not 0 <= measured <= 100 or (percent is not None and abs(percent - measured) > 1):
+                return None
+            return measured
+        return percent
+
+    def _launcher_target(self):
+        """Bind input to the captured launcher and its own Qt windows."""
+        proc, hwnd = self._find_process_window(LAUNCHER_EXE, require_title=True)
+        window = self.executor.device_manager.hwnd_window
+        if not hwnd or not proc or not window or window.hwnd != hwnd:
+            raise TaskDisabledException("Launcher capture changed")
+        if proc["pid"] != getattr(self, "_launcher_pid", proc["pid"]):
+            raise TaskDisabledException("Launcher process changed")
+        top = window.top_hwnd or hwnd
+        interaction = self.executor.interaction.hwnd
+        targets = {hwnd, top, interaction}
+        # PostMessage can retarget a click to one of the captured child windows.
+        targets.update(item[0] for item in (window.hwnds or ()) if win32gui.IsWindow(item[0]))
+        if any(
+            not h or win32process.GetWindowThreadProcessId(h)[1] != proc["pid"] for h in targets
+        ):
+            raise TaskDisabledException("Launcher input target changed")
+        return proc["pid"], hwnd, top, interaction
+
+    def _launcher_retry_button(self, frame):
+        lines = self.ocr(0.21, 0.20, 0.79, 0.79, frame=frame, log=False) or []
+        buttons, messages = [], []
+        for line in lines:
+            text = " ".join(line.name.split())
+            if self._RETRY.fullmatch(text):
+                buttons.append(line)
+            elif not self._NEUTRAL.fullmatch(text):
+                messages.append(line)
+        if len(buttons) == len(messages) == 1:
+            x, y = buttons[0].center()
+            h, w = frame.shape[:2]
+            reason = messages[0].name.strip().rstrip("。.!！")
+            if (
+                0.30 * w <= x <= 0.75 * w
+                and 0.51 * h <= y <= 0.78 * h
+                and messages[0].center()[1] < y
+                and self._RETRYABLE_ERROR.fullmatch(reason)
+            ):
+                return buttons[0], reason.casefold()
+        raise TaskDisabledException("Launcher popup requires review")
+
     def _click_start_game(self, time_out=120):
         self.log_info(f"Looking for launcher Start Game button for up to {time_out}s")
         timer = self.clock.timer(timeout=time_out)
-        start_click_pending = False
-        while not timer.expired():
+        limit = time_out + self.UPDATE_ALLOWANCE
+        sent = set()
+        retries = 0
+        previous = launcher = None
+        progress_source = high_water = None
+        advance = False
+        progressed_at = next_progress_check = self.clock.now()
+        while not timer.expired() and not timer.expired(limit):
             loop_start = self.clock.now()
             if self._find_process(GAME_EXE):
-                self.log_info(
-                    "Game process appeared while checking launcher; treating launch as successful"
-                )
                 return True
-
-            if not start_click_pending:
-                if not self._ensure_launcher_visible():
-                    self.log_warning(
-                        "Launcher window is not visible; waiting for it to be restored"
-                    )
-                    self.sleep(1)
-                    continue
-            elif self._is_launcher_hidden_or_minimized():
-                self.log_info("Launcher minimized after Start Game click")
-                return True
-
-            try:
-                button_ready, button = self._launcher_button_state()
-            except AttributeError as e:
-                self.log_warning(
-                    f"Launcher frame was unavailable while checking launcher button {e}"
-                )
+            if Labels.launcher_start in sent:
+                if self._is_launcher_hidden_or_minimized():
+                    return True
+            elif not self._ensure_launcher_visible():
+                previous, advance = None, False
                 self.sleep(1)
                 continue
 
-            box = self.box_of_screen(0.644, 0.214, 0.784, 0.378)
-            if btn := self.find_one(Labels.launcher_popup_close, box=box):
-                self.click(btn, after_sleep=2)
-                continue
-
-            if not button:
-                if self._log_gate.allow("launcher_button_not_found", interval=10):
-                    self.log_info(
-                        f"launcher button not found ({self._format_launcher_diagnostics()})"
-                    )
+            target = self._launcher_target()
+            if launcher is None:
+                launcher = target[:2]
+            if target[:2] != launcher:
+                raise TaskDisabledException("Launcher window replaced")
+            frame = self.next_frame()
+            if frame is None:
+                previous, advance = None, False
                 self.sleep(1)
                 continue
 
-            if button_ready:
-                if button.name == Labels.launcher_start:
-                    self.log_info(f"Found launcher start button: {button}")
-                    self.click(button, after_sleep=1)
-                    start_click_pending = True
-                elif button.name == Labels.launcher_update:
-                    self.log_info(f"Found launcher update button: {button}")
-                    self.click(button, after_sleep=1)
+            box = self.box_of_screen(0.62, 0.214, 0.784, 0.40)
+            if self.find_one(Labels.launcher_popup_close, box=box, frame=frame):
+                button, reason = self._launcher_retry_button(frame)
+                action = "retry"
             else:
-                if button.name == Labels.launcher_start:
-                    self.log_info_gated(
-                        "Found launcher start button; waiting for ready", interval=10
-                    )
+                button = self._find_launcher_button(frame)
+                reason = None
+                if not button or not self._launcher_button_ready(frame):
+                    previous = None
+                    if not button or button.name != Labels.launcher_update:
+                        advance = False
+                    elif loop_start >= next_progress_check:
+                        progress = self._read_update_progress(frame)
+                        if self._launcher_target() != target:
+                            raise TaskDisabledException("Launcher changed during progress check")
+                        next_progress_check = loop_start + min(5, time_out / 3)
+                        source = target, frame.shape[:2]
+                        if progress is None:
+                            advance = False
+                        elif source != progress_source:
+                            progress_source = source
+                            high_water, progressed_at = progress, self.clock.now()
+                            advance = False
+                        elif progress < high_water:
+                            # A dip and return to the previous maximum must not grant a retry.
+                            advance = False
+                        elif progress > high_water and not timer.expired():
+                            high_water = progress
+                            if advance:
+                                self._extend_timeout_for_update(timer, progressed_at)
+                                sent.discard("retry")
+                                progressed_at = self.clock.now()
+                            advance = not advance
                     self.sleep(1)
-                elif button.name == Labels.launcher_update:
-                    self.log_info_gated(
-                        "Game update is in progress",
-                        interval=10,
-                    )
-                    self.sleep(1)
-                    self._extend_timeout_for_update(timer, loop_start)
                     continue
+                action = button.name
 
-            self.sleep(1)
+            # Require a stable decision on two fresh captures, then recheck the input route.
+            advance = False
+            decision = (target, action, reason, frame.shape[:2])
+            x, y = button.center()
+            stable = (
+                previous is not None
+                and previous[0] == decision
+                and abs(previous[1] - x) <= 4
+                and abs(previous[2] - y) <= 4
+            )
+            if (
+                action in sent
+                or not stable
+                or (Labels.launcher_start in sent and action != "retry")
+            ):
+                previous = decision, x, y
+                self.sleep(1)
+                continue
+            if self._find_process(GAME_EXE):
+                return True
+            if self._launcher_target() != target:
+                raise TaskDisabledException("Launcher input changed during recognition")
+            self.executor.check_enabled(check_pause=False)
+            if self.executor.exit_event.is_set():
+                raise FinishedException()
+            if self.paused or self.executor.paused:
+                previous = None
+                self.sleep(1)
+                continue
+            if timer.expired() or timer.expired(limit):
+                break
+            if action == "retry":
+                if retries >= self.MAX_POPUP_RETRIES:
+                    raise TaskDisabledException(f"Launcher failed after {retries} retries")
+                # Require a new baseline and two increases after this particular input.
+                progress_source = None
+                next_progress_check = self.clock.now()
+                retries += 1
+                self.log_warning(f"Retrying launcher action ({retries}/{self.MAX_POPUP_RETRIES})")
+            sent.add(action)
+            previous = None
+            self.click(button, after_sleep=2 if action == "retry" else 1)
         self.log_warning(f"click start game timeout ({self._format_launcher_diagnostics()})")
         self._save_launcher_timeout_screenshot()
         return False
@@ -317,29 +474,28 @@ class LauncherTask(BaseNTETask):
         except Exception as e:
             self.log_warning(f"Failed to save launcher timeout screenshot: {e}")
 
-    def _launcher_button_state(self):
-        self.next_frame()
-        button = self._find_launcher_button()
-        is_ready = self._launcher_button_ready()
-        return is_ready, button
-
     def _extend_timeout_for_update(self, timer, start_time):
         timer.extend(self.clock.now() - start_time)
 
-    def _find_launcher_button(self):
+    def _find_launcher_button(self, frame):
         to_find = [Labels.launcher_start, Labels.launcher_update]
+        button = None
         for feature_name in to_find:
             if box := self.find_one(
                 feature_name,
                 horizontal_variance=0.1,
                 vertical_variance=0.1,
                 threshold=0.85,
+                frame=frame,
             ):
-                return box
+                if button is not None:
+                    raise TaskDisabledException("Ambiguous launcher action")
+                button = box
+        return button
 
-    def _launcher_button_ready(self):
+    def _launcher_button_ready(self, frame):
         box = self.box_of_screen(0.8137, 0.8678, 0.8387, 0.9022, name="launcher_button")
-        per = self.calculate_color_percentage(launcher_btn_ready_color, box)
+        per = calculate_color_percentage(frame, launcher_btn_ready_color, box)
         self.log_info_gated(f"launcher_button color {per}", interval=10, changed=True)
         return per > 0.8
 
@@ -601,63 +757,19 @@ class LauncherTask(BaseNTETask):
             )
         return restored
 
-    def _get_launcher_path(self):
-        configured_path = self.config.get(self.CONF_PATH, "").strip()
-        self.log_info(f"Configured Launcher Path: {configured_path or '<empty>'}")
-        launcher_path = configured_path
-        launcher_path = self._extract_launcher_path(launcher_path)
-        if launcher_path:
-            self.log_info(f"Using Launcher Path from config: {launcher_path}")
-            self._update_launcher_path(launcher_path)
-            return launcher_path
+    # The Qt processes in LAUNCHER_EXE identify capture windows, never launch targets.
+    _LAUNCHERS = {
+        "ntegame.exe": ("NTELauncher.exe", ("launcher", "ntelauncher")),
+        "nteglobalgame.exe": ("NTEGlobalLauncher.exe", ("nteglobal",)),
+        "ntetwgame.exe": ("NTETWLauncher.exe", ("ntetw",)),
+    }
 
-        if configured_path:
-            self.log_warning(
-                f"Configured Launcher Path does not exist; clearing it: {configured_path}"
-            )
-            self.config[self.CONF_PATH] = ""  # type: ignore
-
-        self.log_info("Launcher Path config is empty or invalid; checking Windows registry")
-        launcher_path = self._find_launcher_path_from_registry()
-        if launcher_path:
-            self.log_info(f"Using Launcher Path from registry: {launcher_path}")
-            self._update_launcher_path(launcher_path)
-            return launcher_path
-
-        self.log_warning("Launcher Path could not be resolved")
+    @staticmethod
+    def _unique_launcher(paths):
+        unique = {os.path.normcase(path): path for path in paths if path}
+        if len(unique) == 1:
+            return next(iter(unique.values()))
         return ""
-
-    def _update_launcher_path(self, path):
-        if path and self._is_launcher_exe_path(path):
-            old_path = self.config.get(self.CONF_PATH, "")
-            if old_path != path:
-                self.log_info(f"Updating Launcher Path config: {path}")
-                self.config[self.CONF_PATH] = path  # type: ignore
-            else:
-                self.log_info(f"Launcher Path config is already current: {path}")
-        elif path:
-            self.log_warning(f"Skip updating Launcher Path; path is not valid: {path}")
-
-    def _update_launcher_path_from_game(self, game_path):
-        if not game_path:
-            self.log_warning("Game process path is unavailable; cannot derive launcher path")
-            return
-
-        path = os.path.abspath(game_path)
-        self.log_info(f"Trying to derive launcher path from game path: {path}")
-        parts = path.split(os.sep)
-        lowered = [part.lower() for part in parts]
-        if "client" in lowered:
-            client_index = lowered.index("client")
-            root = os.sep.join(parts[:client_index])
-            launcher_path = self._launcher_path_from_install_root(root)
-            if launcher_path:
-                self.log_info(f"Derived launcher path candidate: {launcher_path}")
-                self._update_launcher_path(launcher_path)
-            else:
-                self.log_warning(f"Could not derive launcher path from game path: {path}")
-        else:
-            self.log_warning(f"Could not derive launcher path from game path: {path}")
 
     def _find_launcher_path_from_registry(self):
         try:
@@ -674,15 +786,13 @@ class LauncherTask(BaseNTETask):
         ]
         views = [0, winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY]
 
-        for root in roots:
-            for key_path in uninstall_keys:
-                for view in views:
-                    launcher_path = self._scan_uninstall_registry(root, key_path, view, winreg)
-                    if launcher_path:
-                        self.log_info(f"Found launcher path in registry: {launcher_path}")
-                        return launcher_path
-        self.log_warning("No launcher path found in registry")
-        return ""
+        return self._unique_launcher(
+            entry
+            for root in roots
+            for key_path in uninstall_keys
+            for view in views
+            for entry in self._scan_uninstall_registry(root, key_path, view, winreg)
+        )
 
     def _scan_uninstall_registry(self, root, key_path, view, winreg):
         try:
@@ -692,75 +802,79 @@ class LauncherTask(BaseNTETask):
                     try:
                         subkey_name = winreg.EnumKey(key, index)
                         with winreg.OpenKey(key, subkey_name) as subkey:
-                            launcher_path = self._launcher_path_from_registry_values(subkey, winreg)
-                            if launcher_path:
-                                return launcher_path
+                            yield from self._launcher_path_from_registry_values(subkey, winreg)
                     except OSError:
                         continue
         except OSError:
             self.log_debug(f"Registry key unavailable: root={root}, key={key_path}, view={view}")
-            return ""
-        return ""
 
     def _launcher_path_from_registry_values(self, subkey, winreg):
         values = {}
-        for name in ("DisplayName", "InstallLocation", "DisplayIcon", "UninstallString"):
+        for name in ("DisplayName", "InstallLocation", "DisplayIcon"):
             try:
-                values[name] = str(winreg.QueryValueEx(subkey, name)[0])
+                value = winreg.QueryValueEx(subkey, name)[0]
+                if isinstance(value, str):
+                    values[name] = value
             except OSError:
-                values[name] = ""
+                continue
+        combined = " ".join(values.values())
+        if not re.search(r"异环|異環|neverness|nte(?:global|tw)?(?:game|launcher)", combined, re.I):
+            return
+        if "steamapps" in combined.lower():
+            return
+        for key in ("InstallLocation", "DisplayIcon"):
+            yield self._extract_launcher_path(values.get(key))
 
-        combined = " ".join(values.values()).lower()
-        if not any(token in combined for token in ("neverness", "ntegame", "ntelauncher")):
-            return ""
-
-        self.log_info(f"Potential NTE registry entry found: {values.get('DisplayName')}")
-        for value in values.values():
-            launcher_path = self._extract_launcher_path(value)
-            if launcher_path:
-                return launcher_path
-
-        install_location = values.get("InstallLocation", "").strip().strip('"')
-        for base in (install_location, os.path.dirname(install_location)):
-            launcher_path = self._launcher_path_from_install_root(base)
-            if launcher_path:
-                return launcher_path
-        return ""
-
-    def _extract_launcher_path(self, value):
+    @staticmethod
+    def _configured_path(value):
         if not value:
             return ""
-
-        launcher_pattern = "|".join(re.escape(name) for name in _exe_name_list(LAUNCHER_EXE))
-        match = re.search(rf'"?([a-zA-Z]:\\[^"]*?(?:{launcher_pattern}))"?', value)
-        if match and os.path.exists(match.group(1)):
-            return match.group(1)
-
-        path = value.strip().strip('"')
-        if self._is_launcher_exe_path(path):
-            return path
-
-        return self._launcher_path_from_install_root(path)
-
-    def _launcher_path_from_install_root(self, path):
-        if not path:
+        raw = value.strip()
+        # Accept an exact path, quoted commands or a DisplayIcon index. Drop all arguments.
+        match = re.fullmatch(r'(?:"([^"]+)"|([^"]+?\.exe))(?:,\s*-?\d+|\s+[-/].*)?', raw, re.I)
+        path = (match[1] or match[2]) if match else raw
+        if not re.fullmatch(r"[a-zA-Z]:[\\/][^:\"<>|?*\r\n]+", path):
             return ""
-        candidates = []
-        for exe_name in _exe_name_list(LAUNCHER_EXE):
-            candidates.extend(
-                [
-                    os.path.join(path, "NTELauncher", exe_name),
-                    os.path.join(path, exe_name),
-                ]
+        parts = path.replace("/", "\\").lower().split("\\")
+        return "" if ".." in parts else os.path.normpath(path)
+
+    def _entries_for_window(self, path):
+        """Prefer the install root above a known UI directory, then its own folder."""
+        if not path or not os.path.isfile(path) or os.path.islink(path):
+            return []
+        root, name = os.path.split(path)
+        layout = self._LAUNCHERS.get(name.lower())
+        if not layout:
+            return []
+        entry, subdirs = layout
+        candidates = [os.path.join(root, entry)]
+        if os.path.basename(root).lower() in subdirs:
+            candidates.insert(0, os.path.join(os.path.dirname(root), entry))
+        return [path for path in candidates if self._is_launcher_exe_path(path)]
+
+    def _extract_launcher_path(self, value):
+        """Resolve one registered install, preserving the original user setting."""
+        path = self._configured_path(value)
+        if not path or "steamapps" in path.lower().split(os.sep):
+            return ""
+        name = os.path.basename(path).lower()
+        if name in self._LAUNCHERS:
+            return next(iter(self._entries_for_window(path)), "")
+        if not name.endswith(".exe") and os.path.isdir(path):
+            return self._unique_launcher(
+                os.path.join(path, entry)
+                for entry, _ in self._LAUNCHERS.values()
+                if self._is_launcher_exe_path(os.path.join(path, entry))
             )
-        for candidate in candidates:
-            if os.path.exists(candidate):
-                return candidate
-        return ""
+        return path if self._is_launcher_exe_path(path) else ""
 
     def _is_launcher_exe_path(self, path):
-        launcher_names = {name.lower() for name in _exe_name_list(LAUNCHER_EXE)}
-        return os.path.basename(path).lower() in launcher_names and os.path.exists(path)
+        name = os.path.basename(path).lower()
+        return (
+            any(name == entry.lower() for entry, _ in self._LAUNCHERS.values())
+            and os.path.isfile(path)
+            and not os.path.islink(path)
+        )
 
     def _format_process(self, proc_info):
         if not proc_info:
