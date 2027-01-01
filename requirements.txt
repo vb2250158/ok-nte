@@ -100,7 +100,7 @@ numpy==2.4.6 ; sys_platform == 'win32'
     #   tifffile
 ok-pyside-minimal==6.12.0.post2 ; sys_platform == 'win32'
     # via ok-script
-ok-script @ git+https://github.com/vb2250158/ok-script.git@798c37ee62c7650de54fc890449b4ee655bb354a ; sys_platform == 'win32'
+ok-script @ git+https://github.com/vb2250158/ok-script.git@783db5d5eceb54ad77f00de0e737f8c62cfee8ff ; sys_platform == 'win32'
     # via ok-nte
 onnxocr-ppocrv6==0.0.1 ; sys_platform == 'win32'
     # via
