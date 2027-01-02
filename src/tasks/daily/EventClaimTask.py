@@ -131,7 +131,8 @@ class EventClaimTask(NTEOneTimeTask, BaseNTETask):
             return True
         tabs = self.ocr(0.55, 0.02, 0.84, 0.11)
         quest = next(self._matches(tabs, words.QUESTS, (0.70, 0.03, 0.83, 0.10)), None)
-        if quest and any(words.normalize(b.name) in words.REWARDS for b in tabs):
+        rewards = next(self._matches(tabs, words.REWARDS, (0.56, 0.03, 0.70, 0.10)), None)
+        if quest and rewards:
             self.operate_click(quest, after_sleep=0.55)
             for label in (words.DAILY, words.TIMED):
                 categories = self.ocr(0.265, 0.15, 0.43, 0.49)
@@ -140,19 +141,27 @@ class EventClaimTask(NTEOneTimeTask, BaseNTETask):
                     self.operate_click(category, after_sleep=0.55)
                     if not self._scan_tasks():
                         return False
+            self.operate_click(rewards, after_sleep=0.55)
+            area = (0.815, 0.89, 0.975, 0.975)
+            buttons = self.ocr(*area)
+            if len(buttons) == 1 and words.normalize(buttons[0].name) in words.CLAIM:
+                if self._claim(buttons[0], task_row=False, popup_region=area) is False:
+                    return False
         self.send_key("esc", after_sleep=0.7)
         if not self._limited_panel():
             raise CannotFindException("Could not return to events")
         return True
 
-    def _completed_row(self, boxes, button):
+    def _row_progress(self, boxes, button, *, require_full: bool) -> str | None:
         for box in boxes:
             x, y = box.center()
             offset = (y - button.center()[1]) / self.height
             if 0.52 < x / self.width < 0.61 and 0 < offset < 0.055:
-                if re.fullmatch(r"([1-9][0-9]*)/\1", words.normalize(box.name)):
-                    return True
-        return False
+                progress = words.normalize(box.name)
+                match = re.fullmatch(r"([0-9]+)/([1-9][0-9]*)", progress)
+                if match and (not require_full or match[1] == match[2]):
+                    return progress
+        return None
 
     def _scan_tasks(self):
         listing = self.box_of_screen(0.52, 0.17, 0.93, 0.83)
@@ -165,7 +174,7 @@ class EventClaimTask(NTEOneTimeTask, BaseNTETask):
                 boxes, words.CLAIM | words.CLAIM_REWARDS, (0.83, 0.20, 0.93, 0.81)
             )
             for button in buttons:
-                if not self._completed_row(boxes, button):
+                if not self._row_progress(boxes, button, require_full=True):
                     continue
                 result = self._claim(button, task_row=True, pending_rows=pending_rows)
                 if result is False:
@@ -178,87 +187,74 @@ class EventClaimTask(NTEOneTimeTask, BaseNTETask):
                     break
         return True
 
-    def _read_task_row(self, button: Box, y: float):
-        def alnum(text):
-            return "".join(c for c in words.normalize(text) if c.isalnum())
-
-        # The next quest can move under the same button without a reward popup.
-        boxes = self.ocr(0.515, y - 0.05, 0.78, y + 0.055)
-        text = alnum("".join(b.name for b in boxes))
-        if not text:
-            return None
-        parts = frozenset(alnum(b.name) for b in boxes) - {""}
-        return text, parts, self._completed_row(boxes, button)
-
-    @staticmethod
-    def _row_replaced(old, new, *, claimable: bool) -> bool:
-        if not new:
-            return False
-        old_text, old_parts, _ = old
-        text, parts, complete = new
-        # OCR can reorder, split or miss boxes while the same claim is still pending.
-        if claimable and not complete:
-            return False
-        return text != old_text and bool(parts - old_parts and old_parts - parts)
-
-    def _claim_confirmed(
-        self, button: Box, current, *, row_y: float | None, previous, pending_rows: list | None
-    ) -> bool:
-        if current & words.CLAIMED or (row_y is not None and current & words.COMPLETE):
-            if pending_rows:
-                pending_rows.clear()
-            return True
-        if row_y is None or not previous or not current:
-            return False
-        claimable = bool(current & (words.CLAIM | words.CLAIM_REWARDS))
-        if not self._row_replaced(previous, self._read_task_row(button, row_y), claimable=claimable):
-            return False
-        if claimable and pending_rows is not None:
-            pending_rows.append((button, previous))
-        elif pending_rows:
-            pending_rows.clear()
-        return True
-
     def _claim(
-        self, button: Box, *, task_row: bool, pending_rows: list | None = None
+        self, button: Box, *, task_row: bool, popup_region=None, pending_rows: list | None = None
     ) -> bool | None:
         x, y = button.center()
         x, y = x / self.width, y / self.height
-        region = (x - 0.065, y - 0.033, min(x + 0.065, 1), y + 0.033)
+        region = popup_region or (x - 0.065, y - 0.033, min(x + 0.065, 1), y + 0.033)
 
         def status():
             return {words.normalize(b.name) for b in self.ocr(*region)}
 
-        def changed():
-            return self._claim_confirmed(
-                button,
-                status(),
-                row_y=y if task_row else None,
-                previous=previous,
-                pending_rows=pending_rows,
+        def read_row(*, require_full: bool):
+            boxes = self.ocr(0.515, y - 0.05, 0.78, y + 0.055)
+            progress = self._row_progress(boxes, button, require_full=require_full)
+            # OCR order can flip when the title and progress boxes touch.
+            parts = sorted(
+                (b for b in boxes if b.center()[1] < button.center()[1]), key=lambda b: b.x
             )
+            text = words.normalize("".join(b.name for b in parts))
+            title = "".join(c for c in text if c.isalnum())
+            return (title, progress) if title and progress else None
+
+        candidate = None
+
+        def changed():
+            nonlocal candidate
+            current = status()
+            if popup_region:
+                return not current & words.CLAIM
+            if current & words.CLAIMED or (task_row and current & words.COMPLETE):
+                if pending_rows:
+                    pending_rows.clear()
+                return True
+            # A new quest can replace the old one without a popup. wait_until
+            # refreshes the frame before each check.
+            claimable = bool(current & (words.CLAIM | words.CLAIM_REWARDS))
+            new = read_row(require_full=claimable) if previous and current else None
+            if not new or new == previous:
+                candidate = None
+                return False
+            if new == candidate:
+                if pending_rows and not claimable:
+                    pending_rows.clear()
+                return True
+            candidate = new
+            return False
 
         self.next_frame()
         pending = words.normalize(button.name)
         if status() != {pending}:
             return None
-        previous = self._read_task_row(button, y) if task_row else None
-        if pending_rows:
-            # A transient OCR change can disappear on the next read or cycle back.
-            target, old = pending_rows[-1]
-            if target.center_distance(button) >= self.width * 0.005:
+        previous = read_row(require_full=True) if task_row else None
+        if task_row and not previous:
+            return None
+        if pending_rows is not None and previous:
+            # Two identical misreads can still disappear just before the next click.
+            if pending_rows and pending_rows[-1][0].center_distance(button) >= self.width * 0.005:
                 pending_rows.clear()
-            elif not self._row_replaced(old, previous, claimable=True):
+            if any(row == previous for _, row in pending_rows):
                 return False
-            elif any(row[1] == previous[1] for _, row in pending_rows):
-                return False
+            pending_rows.append((button, previous))
         self.operate_click(button, after_sleep=0.5)
         if not self.wait_until(
-            lambda: self.has_reward_popup() or changed(),
+            lambda: self.has_reward_popup() or (not popup_region and changed()),
             time_out=3,
             raise_if_not_found=False,
         ):
             return False
-        if self.has_reward_popup():
+        if popup_region or self.has_reward_popup():
+            candidate = None
             return self.close_reward_popup() and bool(self.wait_until(changed, time_out=2))
         return True

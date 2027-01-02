@@ -27,6 +27,11 @@ class _Task(EventClaimTask):
         self.scroll_and_is_end = Mock(return_value=True)
         self.ocr = Mock()
 
+    def poll_frames(self, count):
+        self.wait_until.side_effect = lambda condition, **kwargs: any(
+            condition() for _ in range(count)
+        )
+
 
 class TestEventClaimTask(unittest.TestCase):
     def test_normalization(self):
@@ -149,13 +154,15 @@ class TestEventClaimTask(unittest.TestCase):
             label("10/10", 1417, 564),
         ]
         done = [label("Complete", 2254, 524)]
-        task.ocr.side_effect = [page, [button], [page[-1]], done, done]
+        row = [label("Complete ten quests", 1500, 498), page[-1]]
+        task.ocr.side_effect = [page, [button], row, done, done]
         self.assertTrue(task._scan_tasks())
         self.assertEqual(task.operate_click.call_count, 1)
         self.assertIs(task.operate_click.call_args.args[0], button)
 
     def test_claims_follow_reordered_tasks_without_popup(self):
         task = _Task()
+        task.poll_frames(2)
         claim = label("领取", 2253, 328)
         go = label("前往", 2253, 328)
         first = [label("每日登录1次", 1500, 299), label("1/1", 1417, 365)]
@@ -167,9 +174,13 @@ class TestEventClaimTask(unittest.TestCase):
             first,
             [claim],
             second,
+            [claim],
+            second,
             [claim, *second],
             [claim],
             second,
+            [go],
+            third,
             [go],
             third,
             [go, *third],
@@ -180,66 +191,103 @@ class TestEventClaimTask(unittest.TestCase):
         )
         task.send_key.assert_not_called()
 
-    def test_task_ocr_changes_do_not_confirm_a_claim(self):
+    def test_fresh_row_must_still_be_complete_before_click(self):
         claim = label("领取", 2253, 328)
-        title = label("每日登录1次", 1500, 299)
+        title = label("每日登录", 1500, 299)
         progress = label("1/1", 1417, 365)
-        row = [title, progress]
-        for reading in (
-            [progress, title],
-            [title],
-            [progress],
-            [progress, label("。", 1500, 299)],
-            [label("每日登录1次。", 1500, 299)],
-            [title, progress, progress],
-            [title, label("0/1", 1417, 365)],
-            [label("每日", 1450, 299), label("登录1次", 1560, 299), progress],
+        for row in ([title], [progress], [title, label("0/1", 1417, 365)]):
+            task = _Task()
+            task.ocr.side_effect = [[claim, title, progress], [claim], row]
+            self.assertTrue(task._scan_tasks())
+            task.operate_click.assert_not_called()
+
+    def test_same_title_next_stage_can_be_claimed(self):
+        task = _Task()
+        task.poll_frames(2)
+        claim = label("领取", 2253, 328)
+        title = label("每日登录", 1500, 299)
+        first = [title, label("1/1", 1417, 365)]
+        second = [title, label("2/2", 1417, 365)]
+        done = [label("已完成", 2253, 328)]
+        task.ocr.side_effect = [
+            [claim, *first],
+            [claim],
+            first,
+            [claim],
+            second,
+            [claim],
+            second[::-1],
+            [claim, *second],
+            [claim],
+            second,
+            done,
+            done,
+        ]
+        self.assertTrue(task._scan_tasks())
+        self.assertEqual(task.operate_click.call_count, 2)
+
+    def test_only_consecutive_matching_replacements_confirm_claim(self):
+        claim = label("领取", 2253, 328)
+        progress = label("1/1", 1417, 365)
+        original = [label("每日登录", 1500, 299), progress]
+        other = [label("每日登灵", 1500, 299), progress]
+        split = [label("登录", 1560, 299), progress, label("每日", 1440, 299)]
+        partial = [other[0], label("0/1", 1417, 365)]
+        for readings in (
+            [original[::-1], split, split],
+            [partial, partial],
+            [other, [label("每日登绿", 1500, 299), progress], other],
+            [other, original, other],
+            [other, [progress], other],
+            [other, [other[0]], other],
         ):
-            with self.subTest(reading=[b.name for b in reading]):
+            with self.subTest(readings=readings):
                 task = _Task()
-                task.ocr.side_effect = [[claim, *row], [claim], row, [claim], reading] * 12
-                self.assertFalse(task._scan_tasks())
+                task.poll_frames(len(readings))
+                task.ocr.side_effect = [[claim], original] + [
+                    boxes for row in readings for boxes in ([claim], row)
+                ]
+                self.assertFalse(task._claim(claim, task_row=True))
                 self.assertEqual(task.operate_click.call_count, 1)
 
-    def test_transient_row_change_does_not_allow_another_click(self):
+    def test_same_claim_reappears_after_two_matching_misreads(self):
         claim = label("领取", 2253, 328)
         progress = label("1/1", 1417, 365)
-        row = [label("每日登录1次", 1500, 299), progress]
-        misread = [label("每日登灵1次", 1500, 299), progress]
-        for fresh in (row, [], [progress], misread[:1]):
-            with self.subTest(fresh=[b.name for b in fresh]):
+        first = [label("每日登录1次", 1500, 299), progress]
+        for second in ([label("每日", 1450, 299), progress], [label("每日登灵1次", 1500, 299), progress]):
+            with self.subTest(title=second[0].name):
                 task = _Task()
+                task.poll_frames(2)
                 task.ocr.side_effect = [
-                    [claim, *row], [claim], row, [claim], misread,
-                    [claim, *row], [claim], fresh,
-                ]
+                    [claim, *first], [claim], first, [claim], second, [claim], second,
+                ] * 12
                 self.assertFalse(task._scan_tasks())
                 self.assertEqual(task.operate_click.call_count, 1)
 
     def test_pending_row_cannot_cycle_back_under_the_same_button(self):
         task = _Task()
+        task.poll_frames(2)
         claim = label("领取", 2253, 328)
         progress = label("1/1", 1417, 365)
-        first = [label("每日登录1次", 1500, 299), progress]
-        second = [label("每日登灵1次", 1500, 299), progress]
+        first = [label("每日登录", 1500, 299), progress]
+        second = [label("领取营业收益", 1500, 299), progress]
         task.ocr.side_effect = [
-            [claim, *first], [claim], first, [claim], second,
-            [claim, *first], [claim], second, [claim], first,
+            [claim, *first], [claim], first, [claim], second, [claim], second,
+            [claim, *second], [claim], second, [claim], first, [claim], first,
         ] * 6
         self.assertFalse(task._scan_tasks())
         self.assertEqual(task.operate_click.call_count, 2)
 
-    def test_same_title_next_stage_can_be_claimed(self):
+    def test_same_quest_in_a_different_position_can_be_claimed(self):
         task = _Task()
-        claim = label("领取", 2253, 328)
-        title = label("每日登录", 1500, 299)
-        first = [title, label("1/1", 1417, 365)]
-        second = [title, label("2/2", 1417, 365)]
-        done = [label("已领取", 2253, 328)]
-        task.ocr.side_effect = [
-            [claim, *first], [claim], first, [claim], second,
-            [claim, *second], [claim], second, done, done,
-        ]
+        task.poll_frames(2)
+        items = []
+        for y in (328, 548):
+            claim = label("领取", 2253, y)
+            first = [label("每日登录", 1500, y - 29), label("1/1", 1417, y + 37)]
+            second = [label("领取营业收益", 1500, y - 29), label("1/1", 1417, y + 37)]
+            items.extend([[claim, *first], [claim], first, [claim], second, [claim], second])
+        task.ocr.side_effect = items + [[]]
         self.assertTrue(task._scan_tasks())
         self.assertEqual(task.operate_click.call_count, 2)
 
@@ -250,6 +298,31 @@ class TestEventClaimTask(unittest.TestCase):
         task.ocr.side_effect = [[claim, *row], [claim], row, [claim], row]
         self.assertFalse(task._scan_tasks())
         self.assertEqual(task.operate_click.call_count, 1)
+
+    def test_target_reward_requires_single_claim_and_verified_popup(self):
+        target = label("目标奖励", 576, 1228)
+        rewards = label("同行奖励", 1644, 87)
+        quests = label("同行任务", 1944, 87)
+        claim = label("领取", 2294, 1346)
+        priced = [claim, label("100", 2170, 1346)]
+        for buttons, fresh, popup, remaining, clicked, success in (
+            ([], [], False, [], False, True),
+            ([label("购买领取", 2294, 1346)], [], False, [], False, True),
+            (priced, priced, False, [], False, True),
+            ([claim], priced, False, [], False, True),
+            ([claim], [claim], False, [], True, False),
+            ([claim], [claim], True, [claim], True, False),
+            ([claim], [claim], True, [label("K", 2287, 1342)], True, True),
+        ):
+            with self.subTest(buttons=buttons, fresh=fresh, popup=popup, remaining=remaining):
+                task = _Task()
+                task._limited_panel = Mock(side_effect=[False, True])
+                task.ocr.side_effect = [[rewards, quests], [], [], buttons, fresh, remaining]
+                task.has_reward_popup = lambda: popup and not task.send_key.called
+                self.assertEqual(task._visit_target(target), success)
+                clicks = [c.args[0] for c in task.operate_click.call_args_list]
+                self.assertIn(rewards, clicks)
+                self.assertEqual(clicks.count(claim), int(clicked))
 
     def test_waits_for_late_reward_shortcut_and_skips_unknown_target_screen(self):
         task = _Task()

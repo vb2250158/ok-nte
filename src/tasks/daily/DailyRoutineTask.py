@@ -138,11 +138,11 @@ DAILY_ROUTINE_ENTRIES = (
     DailyRoutineEntry("natural_stamina_continuation", NaturalStaminaContinuation),
     DailyRoutineEntry("daily_anomaly", AnomalyTask, True, "daily_anomaly", daily_config=True),
     DailyRoutineEntry(_ANOMALY_HUNTER_ID, AnomalyHunter, False, "daily_anomaly", daily_config=True),
-    DailyRoutineEntry("coffee", CoffeeTask),
+    DailyRoutineEntry("coffee", CoffeeTask, True),
     DailyRoutineEntry("daily_claim", DailyClaimTask, True),
     DailyRoutineEntry("cinema_date", CinemaDateTask),
     DailyRoutineEntry("fountain", FountainTask),
-    DailyRoutineEntry("event_claim", EventClaimTask),
+    DailyRoutineEntry("event_claim", EventClaimTask, True),
     DailyRoutineEntry("furniture", FurnitureTask),
     DailyRoutineEntry("gift", GiftTask),
     DailyRoutineEntry("daily_activity", DailyActivityTask),
@@ -530,7 +530,9 @@ class DailyRoutineTask(NTEOneTimeTask, BaseNTETask):
             if task_id not in by_id:
                 position = order.index(previous) + 1 if previous is not None else 0
                 order.insert(position, task_id)
-                by_id[task_id] = make_item(entry, entry.enabled_by_default)
+                # New profiles use default_items(). Do not add actions to a saved selection.
+                enabled = entry.enabled_by_default and task_id not in {"coffee", "event_claim"}
+                by_id[task_id] = make_item(entry, enabled)
             previous = task_id
 
         normalized = [by_id[key] for key in order]
